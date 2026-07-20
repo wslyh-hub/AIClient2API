@@ -42,10 +42,33 @@
     }
     .toolbar {
       display: grid;
-      grid-template-columns: minmax(180px, 1fr) minmax(140px, 180px) auto auto;
+      grid-template-columns: minmax(220px, 1fr) repeat(4, minmax(130px, 160px)) auto auto;
       gap: 10px;
       align-items: end;
       margin-bottom: 14px;
+    }
+    .evaluator {
+      display: grid;
+      grid-template-columns: minmax(260px, 1fr) auto minmax(280px, .7fr);
+      gap: 10px;
+      align-items: end;
+      margin-bottom: 14px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+    .evaluator textarea { min-height: 82px; resize: vertical; }
+    .evaluation-result, .decision-detail {
+      margin: 0;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: #fbfcfd;
+      color: var(--muted);
+      font: 12px/1.55 ui-monospace, "SFMono-Regular", Consolas, monospace;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
     label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
     input, select, textarea {
@@ -72,7 +95,7 @@
     button:disabled { opacity: .55; cursor: not-allowed; }
     .stats {
       display: grid;
-      grid-template-columns: repeat(4, minmax(120px, 1fr));
+      grid-template-columns: repeat(5, minmax(120px, 1fr));
       gap: 10px;
       margin-bottom: 14px;
     }
@@ -90,7 +113,7 @@
       overflow: auto;
       background: var(--panel);
     }
-    table { width: 100%; border-collapse: collapse; min-width: 960px; }
+    table { width: 100%; border-collapse: collapse; min-width: 1380px; }
     th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
     th { color: var(--muted); font-size: 12px; background: #fbfcfd; position: sticky; top: 0; }
     tr:last-child td { border-bottom: 0; }
@@ -106,6 +129,8 @@
       font-weight: 700;
     }
     .status.disabled { color: var(--warn); background: #fff4e5; }
+    .status.superseded { color: var(--muted); background: #eef1f5; }
+    .score { font-variant-numeric: tabular-nums; white-space: nowrap; }
     .actions { display: flex; gap: 6px; flex-wrap: wrap; }
     .message { min-height: 22px; margin: 0 0 10px; color: var(--muted); }
     dialog {
@@ -120,6 +145,7 @@
     @media (max-width: 760px) {
       header, main { padding-left: 14px; padding-right: 14px; }
       .toolbar { grid-template-columns: 1fr; }
+      .evaluator { grid-template-columns: 1fr; }
       .stats { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
@@ -131,6 +157,13 @@
   <main>
     <section class="stats" id="stats"></section>
     <p class="auth-state" id="credentialState"></p>
+    <section class="evaluator" aria-label="记忆触发评估">
+      <label>候选文本
+        <textarea id="evaluatorText" maxlength="8000" placeholder="输入一句话，检查是否会被录入长期记忆"></textarea>
+      </label>
+      <button class="primary" id="evaluateBtn">评估</button>
+      <pre class="evaluation-result" id="evaluationResult">尚未评估</pre>
+    </section>
     <div class="toolbar">
       <label>关键词
         <input id="query" placeholder="搜索记忆内容">
@@ -140,7 +173,33 @@
           <option value="">全部</option>
           <option value="active">active</option>
           <option value="disabled">disabled</option>
+          <option value="superseded">superseded</option>
           <option value="deleted">deleted</option>
+        </select>
+      </label>
+      <label>类别
+        <select id="category">
+          <option value="">全部</option>
+          <option value="preference">preference</option>
+          <option value="identity">identity</option>
+          <option value="habit">habit</option>
+          <option value="project_rule">project_rule</option>
+          <option value="constraint">constraint</option>
+        </select>
+      </label>
+      <label>触发来源
+        <select id="triggerSource">
+          <option value="">全部</option>
+          <option value="regex">regex</option>
+          <option value="semantic">semantic</option>
+          <option value="hybrid">hybrid</option>
+        </select>
+      </label>
+      <label>索引状态
+        <select id="indexStatus">
+          <option value="">全部</option>
+          <option value="indexed">indexed</option>
+          <option value="pending">pending</option>
         </select>
       </label>
       <button class="primary" id="searchBtn">刷新</button>
@@ -154,6 +213,11 @@
             <th>ID</th>
             <th>状态</th>
             <th>记忆</th>
+            <th>类别</th>
+            <th>来源</th>
+            <th>置信度</th>
+            <th>边际</th>
+            <th>索引</th>
             <th>API Key Hash</th>
             <th>触发词</th>
             <th>更新时间</th>
@@ -177,6 +241,9 @@
             <option value="active">active</option>
             <option value="disabled">disabled</option>
           </select>
+        </label>
+        <label>决策详情
+          <pre class="decision-detail" id="editDecision"></pre>
         </label>
       </div>
       <div class="modal-actions">
@@ -231,19 +298,27 @@
         ['total', total],
         ['active', data.active || 0],
         ['disabled', data.disabled || 0],
+        ['superseded', data.superseded || 0],
         ['deleted', data.deleted || 0]
       ].map(([label, value]) => `<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('');
     }
 
     function renderRows() {
-      rows.innerHTML = memories.map(memory => `
+      rows.innerHTML = memories.map(memory => {
+        const metadata = memory.metadata || {};
+        return `
         <tr>
-          <td>${memory.id}</td>
-          <td><span class="status ${memory.status === 'disabled' ? 'disabled' : ''}">${memory.status}</span></td>
+          <td>${escapeHtml(memory.id)}</td>
+          <td><span class="status ${escapeHtml(memory.status || '')}">${escapeHtml(memory.status || '')}</span></td>
           <td class="content">${escapeHtml(memory.content || '')}</td>
-          <td class="hash">${memory.apiKeyHash || ''}</td>
-          <td>${memory.trigger || ''}</td>
-          <td>${memory.updatedAt ? new Date(memory.updatedAt).toLocaleString() : ''}</td>
+          <td>${escapeHtml(metadata.semanticCategory || '')}</td>
+          <td>${escapeHtml(metadata.triggerSource || '')}</td>
+          <td class="score">${formatScore(metadata.finalScore)}</td>
+          <td class="score">${formatScore(metadata.margin)}</td>
+          <td>${escapeHtml(metadata.indexStatus || '')}</td>
+          <td class="hash">${escapeHtml(memory.apiKeyHash || '')}</td>
+          <td>${escapeHtml(memory.trigger || '')}</td>
+          <td>${escapeHtml(memory.updatedAt ? new Date(memory.updatedAt).toLocaleString() : '')}</td>
           <td>
             <div class="actions">
               <button onclick="openEdit(${memory.id})">编辑</button>
@@ -252,7 +327,28 @@
             </div>
           </td>
         </tr>
-      `).join('');
+      `;
+      }).join('');
+    }
+
+    function formatScore(value) {
+      return Number.isFinite(Number(value)) ? Number(value).toFixed(3) : '-';
+    }
+
+    function formatDecision(result = {}) {
+      const lines = [
+        `结论: ${result.accepted ? '录入' : '不录入'}`,
+        `原因: ${result.reason || '-'}`
+      ];
+      for (const candidate of result.candidates || []) {
+        lines.push('', candidate.content || '(空候选)');
+        lines.push(`  类别: ${candidate.category || '-'}`);
+        lines.push(`  来源: ${candidate.triggerSource || '-'}`);
+        lines.push(`  正向/负向: ${formatScore(candidate.scores?.positive)} / ${formatScore(candidate.scores?.negative)}`);
+        lines.push(`  边际/总分: ${formatScore(candidate.scores?.margin)} / ${formatScore(candidate.scores?.final)}`);
+        lines.push(`  原因: ${candidate.reason || '-'}`);
+      }
+      return lines.join('\n');
     }
 
     function escapeHtml(value) {
@@ -270,8 +366,14 @@
       const params = new URLSearchParams();
       const q = document.getElementById('query').value.trim();
       const status = document.getElementById('status').value;
+      const category = document.getElementById('category').value;
+      const triggerSource = document.getElementById('triggerSource').value;
+      const indexStatus = document.getElementById('indexStatus').value;
       if (q) params.set('q', q);
       if (status) params.set('status', status);
+      if (category) params.set('category', category);
+      if (triggerSource) params.set('triggerSource', triggerSource);
+      if (indexStatus) params.set('indexStatus', indexStatus);
       const data = await api(`/api/memory-index/memories?${params}`);
       memories = data.memories || [];
       renderRows();
@@ -284,6 +386,7 @@
       document.getElementById('editId').value = memory.id;
       document.getElementById('editContent').value = memory.content || '';
       document.getElementById('editStatus').value = memory.status || 'active';
+      document.getElementById('editDecision').textContent = JSON.stringify(memory.metadata || {}, null, 2);
       dialog.showModal();
     };
 
@@ -311,6 +414,28 @@
     }
 
     document.getElementById('searchBtn').addEventListener('click', refresh);
+    document.getElementById('evaluateBtn').addEventListener('click', async () => {
+      const button = document.getElementById('evaluateBtn');
+      const output = document.getElementById('evaluationResult');
+      const text = document.getElementById('evaluatorText').value.trim();
+      if (!text) {
+        output.textContent = '请输入候选文本';
+        return;
+      }
+      button.disabled = true;
+      output.textContent = '评估中...';
+      try {
+        const data = await api('/api/memory-index/evaluate', {
+          method: 'POST',
+          body: JSON.stringify({ text })
+        });
+        output.textContent = formatDecision(data.result || {});
+      } catch (error) {
+        output.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
     document.getElementById('reindexBtn').addEventListener('click', async () => {
       try {
         setMessage('正在重建索引...');
