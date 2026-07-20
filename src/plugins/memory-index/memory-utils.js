@@ -99,6 +99,40 @@ export function extractRequestText(requestBody = {}) {
     return parts.filter(Boolean).join('\n').trim();
 }
 
+export function extractLatestUserText(requestBody = {}) {
+    if (Array.isArray(requestBody.messages)) {
+        for (let index = requestBody.messages.length - 1; index >= 0; index -= 1) {
+            const message = requestBody.messages[index];
+            if (!message || (message.role && message.role !== 'user')) continue;
+            const text = textFromContent(message.content);
+            if (text) return text.trim();
+        }
+    }
+
+    if (typeof requestBody.input === 'string') {
+        return requestBody.input.trim();
+    }
+    if (Array.isArray(requestBody.input)) {
+        for (let index = requestBody.input.length - 1; index >= 0; index -= 1) {
+            const item = requestBody.input[index];
+            if (!item || (item.role && item.role !== 'user')) continue;
+            const text = textFromContent(item.content || item);
+            if (text) return text.trim();
+        }
+    }
+
+    if (Array.isArray(requestBody.contents)) {
+        for (let index = requestBody.contents.length - 1; index >= 0; index -= 1) {
+            const content = requestBody.contents[index];
+            if (!content || (content.role && content.role !== 'user')) continue;
+            const text = textFromContent(content.parts || content.content);
+            if (text) return text.trim();
+        }
+    }
+
+    return '';
+}
+
 function normalizeMemoryContent(content) {
     return String(content || '')
         .replace(/^[，,。.\s:：；;]+/, '')

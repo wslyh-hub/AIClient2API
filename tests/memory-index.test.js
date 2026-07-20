@@ -1,6 +1,7 @@
 import {
     createMemoryIndexService,
     extractMemoryCandidates,
+    extractLatestUserText,
     extractRequestText,
     hashApiKey,
     injectMemoryContext
@@ -37,6 +38,32 @@ describe('memory-index plugin utilities', () => {
         expect(extractRequestText({ input: 'hello responses' })).toContain('hello responses');
         expect(extractRequestText({ messages: [{ role: 'user', content: [{ type: 'text', text: 'hello claude' }] }] })).toContain('hello claude');
         expect(extractRequestText({ contents: [{ parts: [{ text: 'hello gemini' }] }] })).toContain('hello gemini');
+    });
+
+    test('extractLatestUserText reads only the newest user message across protocols', () => {
+        expect(extractLatestUserText({
+            messages: [
+                { role: 'user', content: 'old openai' },
+                { role: 'assistant', content: 'assistant reply' },
+                { role: 'user', content: 'latest openai' }
+            ]
+        })).toBe('latest openai');
+
+        expect(extractLatestUserText({
+            input: [
+                { role: 'user', content: [{ type: 'input_text', text: 'old responses' }] },
+                { role: 'assistant', content: [{ type: 'output_text', text: 'reply' }] },
+                { role: 'user', content: [{ type: 'input_text', text: 'latest responses' }] }
+            ]
+        })).toBe('latest responses');
+
+        expect(extractLatestUserText({
+            contents: [
+                { role: 'user', parts: [{ text: 'old gemini' }] },
+                { role: 'model', parts: [{ text: 'reply' }] },
+                { role: 'user', parts: [{ text: 'latest gemini' }] }
+            ]
+        })).toBe('latest gemini');
     });
 
     test('injectMemoryContext adds memory as protocol-appropriate system context', () => {
