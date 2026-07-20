@@ -60,6 +60,7 @@ export const PLUGIN_TYPE = {
  * @property {Object} [hooks] - 钩子函数
  * @property {Function} [hooks.onBeforeRequest] - 请求前钩子 (req, config) => Promise<void>
  * @property {Function} [hooks.onAfterResponse] - 响应后钩子 (req, res, config) => Promise<void>
+ * @property {Function} [hooks.onBeforeContentGeneration] - 内容生成前可变更钩子 ({ req, config, requestBody, fromProvider }) => Promise<void>
  * @property {Function} [hooks.onContentGenerated] - 内容生成后钩子 (config) => Promise<void>
  */
 
@@ -134,6 +135,10 @@ class PluginManager {
                 
                 for (const entry of entries) {
                     if (!entry.isDirectory()) continue;
+                    if (pluginsDir === USER_PLUGINS_DIR && defaultConfig.plugins[entry.name]) {
+                        logger.info(`[PluginManager] Skipping user plugin default config for "${entry.name}" because a builtin plugin with the same name exists`);
+                        continue;
+                    }
                     try {
                         validatePluginId(entry.name, 'plugin directory name');
                     } catch (error) {

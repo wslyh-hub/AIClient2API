@@ -457,6 +457,7 @@ export async function handleLoginRequest(req, res) {
 }
 
 // 定时清理过期token
-setInterval(cleanupExpiredTokens, 5 * 60 * 1000); // 每5分钟清理一次
+const cleanupExpiredTokensTimer = setInterval(cleanupExpiredTokens, 5 * 60 * 1000); // 每5分钟清理一次
+if (cleanupExpiredTokensTimer.unref) cleanupExpiredTokensTimer.unref();
 
 

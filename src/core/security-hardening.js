@@ -2,6 +2,7 @@ import { createRequire } from 'module';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { auditSecurityEvent } from './plugin-security.js';
+import { isPluginNetworkAllowed } from './plugin-network-permissions.js';
 
 const require = createRequire(import.meta.url);
 const fs = require('fs');
@@ -224,6 +225,10 @@ function handleForbiddenAttempt(target, operationName) {
 function handleNetworkAttempt(target, operationName) {
     const stack = getPluginStack();
     if (stack) {
+        const pluginContext = getPluginContext(stack);
+        if (isPluginNetworkAllowed(pluginContext)) {
+            return;
+        }
         auditDeniedAttempt(stack, operationName, target, 'network');
         throw new Error(`[Security Hardening] Permission Denied: Plugins are not allowed to initiate network connections (Operation: ${operationName}, Target: ${target})`);
     }

@@ -11,6 +11,10 @@
     "model-usage-stats": {
       "enabled": false,
       "description": "模型用量统计插件"
+    },
+    "memory-index": {
+      "enabled": false,
+      "description": "API Key 隔离的长期记忆索引插件（MySQL + Redis Stack）"
     }
   }
 }

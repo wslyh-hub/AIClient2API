@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Memory Index</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --panel: #ffffff;
+      --ink: #17202a;
+      --muted: #667085;
+      --line: #d9dee7;
+      --accent: #0f766e;
+      --danger: #b42318;
+      --warn: #b54708;
+      --soft: #eef6f4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    header {
+      padding: 22px 28px 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 0;
+    }
+    main { padding: 18px 28px 32px; }
+    .auth-state {
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .toolbar {
+      display: grid;
+      grid-template-columns: minmax(180px, 1fr) minmax(140px, 180px) auto auto;
+      gap: 10px;
+      align-items: end;
+      margin-bottom: 14px;
+    }
+    label { display: grid; gap: 5px; color: var(--muted); font-size: 12px; }
+    input, select, textarea {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 9px 10px;
+      background: #fff;
+      color: var(--ink);
+      font: inherit;
+    }
+    button {
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 9px 12px;
+      background: #fff;
+      color: var(--ink);
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button.primary { background: var(--accent); border-color: var(--accent); color: white; }
+    button.danger { color: var(--danger); }
+    button.warn { color: var(--warn); }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(120px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .metric {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .metric span { display: block; color: var(--muted); font-size: 12px; }
+    .metric strong { display: block; margin-top: 4px; font-size: 22px; }
+    .table-wrap {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      overflow: auto;
+      background: var(--panel);
+    }
+    table { width: 100%; border-collapse: collapse; min-width: 960px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-size: 12px; background: #fbfcfd; position: sticky; top: 0; }
+    tr:last-child td { border-bottom: 0; }
+    .content { max-width: 420px; white-space: pre-wrap; }
+    .hash { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; font-size: 12px; color: var(--muted); max-width: 230px; overflow-wrap: anywhere; }
+    .status {
+      display: inline-flex;
+      border-radius: 999px;
+      padding: 2px 8px;
+      background: var(--soft);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .status.disabled { color: var(--warn); background: #fff4e5; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .message { min-height: 22px; margin: 0 0 10px; color: var(--muted); }
+    dialog {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 0;
+      width: min(620px, calc(100vw - 32px));
+    }
+    dialog::backdrop { background: rgba(15, 23, 42, .32); }
+    .modal-body { padding: 18px; display: grid; gap: 12px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); }
+    @media (max-width: 760px) {
+      header, main { padding-left: 14px; padding-right: 14px; }
+      .toolbar { grid-template-columns: 1fr; }
+      .stats { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Memory Index</h1>
+  </header>
+  <main>
+    <section class="stats" id="stats"></section>
+    <p class="auth-state" id="credentialState"></p>
+    <div class="toolbar">
+      <label>关键词
+        <input id="query" placeholder="搜索记忆内容">
+      </label>
+      <label>状态
+        <select id="status">
+          <option value="">全部</option>
+          <option value="active">active</option>
+          <option value="disabled">disabled</option>
+          <option value="deleted">deleted</option>
+        </select>
+      </label>
+      <button class="primary" id="searchBtn">刷新</button>
+      <button id="reindexBtn">重建索引</button>
+    </div>
+    <p class="message" id="message"></p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>状态</th>
+            <th>记忆</th>
+            <th>API Key Hash</th>
+            <th>触发词</th>
+            <th>更新时间</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="memoryRows"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <dialog id="editDialog">
+    <form method="dialog">
+      <div class="modal-body">
+        <input type="hidden" id="editId">
+        <label>记忆内容
+          <textarea id="editContent" rows="6"></textarea>
+        </label>
+        <label>状态
+          <select id="editStatus">
+            <option value="active">active</option>
+            <option value="disabled">disabled</option>
+          </select>
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button value="cancel">取消</button>
+        <button class="primary" id="saveEditBtn" value="default">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    const rows = document.getElementById('memoryRows');
+    const stats = document.getElementById('stats');
+    const message = document.getElementById('message');
+    const dialog = document.getElementById('editDialog');
+    const credentialState = document.getElementById('credentialState');
+    let memories = [];
+
+    function getCredential() {
+      return localStorage.getItem('authToken') || '';
+    }
+
+    function updateCredentialState() {
+      const hasLoginToken = Boolean(localStorage.getItem('authToken'));
+      credentialState.textContent = hasLoginToken ? '已连接后台登录态' : '未检测到后台登录态，请先登录控制台';
+    }
+
+    function setMessage(text, isError = false) {
+      message.textContent = text || '';
+      message.style.color = isError ? 'var(--danger)' : 'var(--muted)';
+    }
+
+    async function api(path, options = {}) {
+      const credential = getCredential();
+      const response = await fetch(path, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${credential}`,
+          ...(options.headers || {})
+        }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success === false) {
+        throw new Error(data.error?.message || `Request failed: ${response.status}`);
+      }
+      return data;
+    }
+
+    function renderStats(data = {}) {
+      const total = Object.values(data).reduce((sum, value) => sum + Number(value || 0), 0);
+      stats.innerHTML = [
+        ['total', total],
+        ['active', data.active || 0],
+        ['disabled', data.disabled || 0],
+        ['deleted', data.deleted || 0]
+      ].map(([label, value]) => `<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join('');
+    }
+
+    function renderRows() {
+      rows.innerHTML = memories.map(memory => `
+        <tr>
+          <td>${memory.id}</td>
+          <td><span class="status ${memory.status === 'disabled' ? 'disabled' : ''}">${memory.status}</span></td>
+          <td class="content">${escapeHtml(memory.content || '')}</td>
+          <td class="hash">${memory.apiKeyHash || ''}</td>
+          <td>${memory.trigger || ''}</td>
+          <td>${memory.updatedAt ? new Date(memory.updatedAt).toLocaleString() : ''}</td>
+          <td>
+            <div class="actions">
+              <button onclick="openEdit(${memory.id})">编辑</button>
+              <button class="warn" onclick="toggleMemory(${memory.id}, '${memory.status === 'active' ? 'disabled' : 'active'}')">${memory.status === 'active' ? '禁用' : '启用'}</button>
+              <button class="danger" onclick="deleteMemory(${memory.id})">删除</button>
+            </div>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, char => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+      }[char]));
+    }
+
+    async function loadStats() {
+      const data = await api('/api/memory-index/stats');
+      renderStats(data.stats || {});
+    }
+
+    async function loadMemories() {
+      const params = new URLSearchParams();
+      const q = document.getElementById('query').value.trim();
+      const status = document.getElementById('status').value;
+      if (q) params.set('q', q);
+      if (status) params.set('status', status);
+      const data = await api(`/api/memory-index/memories?${params}`);
+      memories = data.memories || [];
+      renderRows();
+      setMessage(`已加载 ${memories.length} 条记忆`);
+    }
+
+    window.openEdit = function(id) {
+      const memory = memories.find(item => item.id === id);
+      if (!memory) return;
+      document.getElementById('editId').value = memory.id;
+      document.getElementById('editContent').value = memory.content || '';
+      document.getElementById('editStatus').value = memory.status || 'active';
+      dialog.showModal();
+    };
+
+    window.toggleMemory = async function(id, status) {
+      await api(`/api/memory-index/memories/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status })
+      });
+      await refresh();
+    };
+
+    window.deleteMemory = async function(id) {
+      if (!confirm(`删除记忆 #${id}？`)) return;
+      await api(`/api/memory-index/memories/${id}`, { method: 'DELETE' });
+      await refresh();
+    };
+
+    async function refresh() {
+      try {
+        setMessage('加载中...');
+        await Promise.all([loadStats(), loadMemories()]);
+      } catch (error) {
+        setMessage(error.message, true);
+      }
+    }
+
+    document.getElementById('searchBtn').addEventListener('click', refresh);
+    document.getElementById('reindexBtn').addEventListener('click', async () => {
+      try {
+        setMessage('正在重建索引...');
+        const data = await api('/api/memory-index/reindex', { method: 'POST', body: '{}' });
+        setMessage(`重建完成，索引 ${data.result?.indexed || 0} 条`);
+      } catch (error) {
+        setMessage(error.message, true);
+      }
+    });
+    document.getElementById('saveEditBtn').addEventListener('click', async event => {
+      event.preventDefault();
+      const id = document.getElementById('editId').value;
+      await api(`/api/memory-index/memories/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          content: document.getElementById('editContent').value,
+          status: document.getElementById('editStatus').value
+        })
+      });
+      dialog.close();
+      await refresh();
+    });
+
+    updateCredentialState();
+    refresh();
+  </script>
+</body>
+</html>

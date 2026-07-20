@@ -328,6 +328,7 @@ export const API_ACTIONS = {
     STREAM_GENERATE_CONTENT: 'streamGenerateContent',
 };
 export const DEFAULT_REQUEST_BODY_MAX_BYTES = 10 * 1024 * 1024;
+const REQUEST_BODY_CACHE_SYMBOL = Symbol.for('aiclient2api.requestBodyCache');
 
 import {
     usesManagedModelList,
@@ -679,7 +680,11 @@ export function getClientIp(req, config = {}) {
  * @throws {Error} If the request body is not valid JSON.
  */
 export function getRequestBody(req, options = {}) {
-    return new Promise((resolve, reject) => {
+    if (req[REQUEST_BODY_CACHE_SYMBOL]) {
+        return req[REQUEST_BODY_CACHE_SYMBOL];
+    }
+
+    const bodyPromise = new Promise((resolve, reject) => {
         let body = '';
         let receivedBytes = 0;
         let settled = false;
@@ -742,6 +747,12 @@ export function getRequestBody(req, options = {}) {
             fail(err);
         });
     });
+
+    req[REQUEST_BODY_CACHE_SYMBOL] = bodyPromise.catch(error => {
+        delete req[REQUEST_BODY_CACHE_SYMBOL];
+        throw error;
+    });
+    return req[REQUEST_BODY_CACHE_SYMBOL];
 }
 
 export async function logConversation(type, content, logMode, logFilename) {
@@ -1696,6 +1707,21 @@ export async function handleContentGenerationRequest(req, res, service, endpoint
     
     if (!fromProvider) {
         throw new Error(`Unsupported endpoint type for content generation: ${endpointType}`);
+    }
+
+    try {
+        const pluginManager = getPluginManager();
+        await pluginManager.executeHook('onBeforeContentGeneration', {
+            req,
+            config: CONFIG,
+            requestBody: originalRequestBody,
+            fromProvider,
+            endpointType,
+            requestPath,
+            requestId: CONFIG._monitorRequestId
+        });
+    } catch (e) {
+        logger.warn(`[Content Generation] onBeforeContentGeneration hook failed: ${e.message}`);
     }
 
     // 2. Extract model and determine if the request is for streaming.
