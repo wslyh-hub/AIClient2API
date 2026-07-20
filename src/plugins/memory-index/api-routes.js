@@ -88,6 +88,27 @@ export async function handleMemoryIndexRoutes(method, path, req, res) {
             return true;
         }
 
+        if (method === 'POST' && path === '/api/memory-index/evaluate') {
+            const body = await getRequestBody(req).catch(() => ({}));
+            const text = typeof body?.text === 'string' ? body.text.trim() : '';
+            if (!text || text.length > 8000) {
+                sendJson(res, 400, {
+                    success: false,
+                    error: {
+                        message: 'text must be a non-empty string with at most 8000 characters',
+                        code: 'INVALID_TEXT'
+                    }
+                });
+                return true;
+            }
+            const result = await service.admin.evaluate({ text });
+            sendJson(res, 200, {
+                success: true,
+                result
+            });
+            return true;
+        }
+
         if (method === 'GET' && path === '/api/memory-index/memories') {
             const memories = await service.admin.listMemories({
                 apiKeyHash: url.searchParams.get('apiKeyHash') || undefined,

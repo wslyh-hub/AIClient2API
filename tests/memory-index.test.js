@@ -13,6 +13,7 @@ import {
 } from '../src/plugins/memory-index/api-routes.js';
 import { buildListMemoriesQuery } from '../src/plugins/memory-index/storage.js';
 import { isPluginNetworkAllowed } from '../src/core/plugin-network-permissions.js';
+import { Readable } from 'stream';
 
 describe('memory-index plugin utilities', () => {
     test('hashApiKey creates stable non-plaintext user identifiers', () => {
@@ -201,6 +202,44 @@ describe('memory-index plugin routes', () => {
             success: true,
             configured: true,
             stats: { active: 2 }
+        });
+
+        setMemoryServiceGetter(() => null);
+        setAdminTokenChecker(null);
+    });
+
+    test('evaluates trigger text through the authenticated admin service without persisting it', async () => {
+        const evaluations = [];
+        setAdminTokenChecker(async () => true);
+        setMemoryServiceGetter(() => ({
+            admin: {
+                evaluate: async input => {
+                    evaluations.push(input);
+                    return {
+                        accepted: true,
+                        candidates: [{
+                            accepted: true,
+                            content: input.text,
+                            category: 'constraint',
+                            reason: 'accepted'
+                        }]
+                    };
+                }
+            }
+        }));
+
+        const req = Readable.from([JSON.stringify({ text: '以后的说明统一使用中文' })]);
+        req.url = '/api/memory-index/evaluate';
+        req.headers = { host: 'localhost', authorization: 'Bearer admin-token' };
+        const res = makeResponse();
+
+        await handleMemoryIndexRoutes('POST', '/api/memory-index/evaluate', req, res);
+
+        expect(evaluations).toEqual([{ text: '以后的说明统一使用中文' }]);
+        expect(res.statusCode).toBe(200);
+        expect(JSON.parse(res.body)).toMatchObject({
+            success: true,
+            result: { accepted: true }
         });
 
         setMemoryServiceGetter(() => null);
