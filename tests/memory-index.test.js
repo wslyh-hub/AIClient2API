@@ -245,6 +245,33 @@ describe('memory-index plugin routes', () => {
         setMemoryServiceGetter(() => null);
         setAdminTokenChecker(null);
     });
+
+    test('rejects empty trigger evaluation text before calling the classifier', async () => {
+        const evaluations = [];
+        setAdminTokenChecker(async () => true);
+        setMemoryServiceGetter(() => ({
+            admin: {
+                evaluate: async input => {
+                    evaluations.push(input);
+                    return { accepted: false, candidates: [] };
+                }
+            }
+        }));
+
+        const req = Readable.from([JSON.stringify({ text: '   ' })]);
+        req.url = '/api/memory-index/evaluate';
+        req.headers = { host: 'localhost', authorization: 'Bearer admin-token' };
+        const res = makeResponse();
+
+        await handleMemoryIndexRoutes('POST', '/api/memory-index/evaluate', req, res);
+
+        expect(evaluations).toEqual([]);
+        expect(res.statusCode).toBe(400);
+        expect(JSON.parse(res.body).error.code).toBe('INVALID_TEXT');
+
+        setMemoryServiceGetter(() => null);
+        setAdminTokenChecker(null);
+    });
 });
 
 describe('memory-index MySQL storage', () => {
