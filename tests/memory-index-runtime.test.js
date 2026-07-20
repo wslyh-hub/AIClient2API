@@ -1,4 +1,7 @@
-import { resolveConfig } from '../src/plugins/memory-index/index.js';
+import {
+    createMemoryEvaluator,
+    resolveConfig
+} from '../src/plugins/memory-index/index.js';
 
 describe('memory-index runtime configuration', () => {
     test('resolves independent trigger, deduplication, and resilience defaults', () => {
@@ -72,5 +75,59 @@ describe('memory-index runtime configuration', () => {
         expect(config.negativeAnchors).toEqual({
             temporary_event: ['提醒我明天参加会议']
         });
+    });
+});
+
+describe('memory-index admin trigger evaluation', () => {
+    test('embeds only eligible candidates once and preserves hard rejections', async () => {
+        const embedCalls = [];
+        const classifier = {
+            prepare: () => [
+                { content: '以后可能会下雨', hardRejection: 'weather_or_status' },
+                { content: '以后的说明统一使用中文', hardRejection: null }
+            ],
+            classify: (candidate, vector) => candidate.hardRejection
+                ? { accepted: false, content: candidate.content, reason: candidate.hardRejection }
+                : {
+                    accepted: true,
+                    content: candidate.content,
+                    reason: 'accepted',
+                    category: 'constraint',
+                    vector
+                }
+        };
+        const evaluate = createMemoryEvaluator({
+            classifier,
+            embedder: {
+                embedMany: async texts => {
+                    embedCalls.push(texts);
+                    return [[1, 0, 0]];
+                }
+            }
+        });
+
+        const result = await evaluate({ text: 'evaluation input' });
+
+        expect(embedCalls).toEqual([['以后的说明统一使用中文']]);
+        expect(result.accepted).toBe(true);
+        expect(result.candidates).toEqual([
+            expect.objectContaining({ accepted: false, reason: 'weather_or_status' }),
+            expect.objectContaining({ accepted: true, category: 'constraint' })
+        ]);
+    });
+
+    test('returns candidate_too_short without calling embeddings', async () => {
+        const embedMany = jest.fn();
+        const evaluate = createMemoryEvaluator({
+            classifier: { prepare: () => [], classify: jest.fn() },
+            embedder: { embedMany }
+        });
+
+        await expect(evaluate({ text: '短' })).resolves.toEqual({
+            accepted: false,
+            reason: 'candidate_too_short',
+            candidates: []
+        });
+        expect(embedMany).not.toHaveBeenCalled();
     });
 });

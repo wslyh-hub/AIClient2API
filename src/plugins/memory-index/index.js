@@ -4,6 +4,10 @@ import { createOpenAICompatibleEmbedder } from './embedder.js';
 import { createMySqlMemoryStore } from './storage.js';
 import { createRedisVectorIndex } from './vector-index.js';
 import { handleMemoryIndexRoutes, setMemoryServiceGetter } from './api-routes.js';
+import {
+    createMemoryTriggerClassifier,
+    createSemanticAnchorIndex
+} from './memory-trigger.js';
 
 let runtime = null;
 
@@ -108,15 +112,63 @@ function validateConfig(config) {
     return missing;
 }
 
+export function createMemoryEvaluator({ classifier, embedder }) {
+    return async function evaluate({ text }) {
+        const prepared = classifier.prepare(text);
+        if (prepared.length === 0) {
+            return {
+                accepted: false,
+                reason: 'candidate_too_short',
+                candidates: []
+            };
+        }
+
+        const eligible = prepared.filter(candidate => !candidate.hardRejection);
+        let vectors = [];
+        if (eligible.length > 0) {
+            try {
+                vectors = await embedder.embedMany(eligible.map(candidate => candidate.content));
+            } catch {
+                vectors = eligible.map(() => null);
+            }
+        }
+
+        let vectorIndex = 0;
+        const candidates = prepared.map(candidate => {
+            if (candidate.hardRejection) return classifier.classify(candidate, null);
+            const decision = classifier.classify(candidate, vectors[vectorIndex]);
+            vectorIndex += 1;
+            return decision;
+        });
+
+        return {
+            accepted: candidates.some(candidate => candidate.accepted),
+            reason: candidates.some(candidate => candidate.accepted) ? 'accepted' : candidates[0]?.reason,
+            candidates
+        };
+    };
+}
+
 async function buildRuntime(config) {
     const store = await createMySqlMemoryStore(config);
     const vectorIndex = await createRedisVectorIndex(config);
     const embedder = createOpenAICompatibleEmbedder(config);
+    const anchorIndex = await createSemanticAnchorIndex({
+        embedder,
+        positiveAnchors: config.positiveAnchors,
+        negativeAnchors: config.negativeAnchors
+    });
+    if (!anchorIndex.available) {
+        logger.warn(`[Memory Index] Semantic anchors unavailable, using strict-rule-fallback: ${anchorIndex.error?.message || 'unknown error'}`);
+    }
+    const classifier = createMemoryTriggerClassifier({ anchorIndex, config });
+    const evaluate = createMemoryEvaluator({ classifier, embedder });
     const service = createMemoryIndexService({
         config,
         store,
         vectorIndex,
         embedder,
+        classifier,
         logger
     });
 
@@ -124,7 +176,9 @@ async function buildRuntime(config) {
         service,
         store,
         vectorIndex,
+        degradation: anchorIndex.available ? null : 'strict-rule-fallback',
         admin: {
+            evaluate,
             listMemories: store.listMemories,
             getMemory: store.getMemory,
             updateMemory: async (id, patch) => {
