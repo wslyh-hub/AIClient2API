@@ -62,7 +62,13 @@ export const API_GUIDE_DATA = [
         { method: 'GET',    path: '/health',                      desc: '基础健康检查' },
         { method: 'GET',    path: '/api/system',                  desc: '服务器运行状态统计' },
         { method: 'GET',    path: '/api/service-mode',            desc: '获取运行模式 (Standalone/Master)' },
-        { method: 'GET',    path: '/api/access-info',             desc: '获取 API 接入配置与账号状态汇总' }
+        { method: 'GET',    path: '/api/access-info',             desc: '获取 API 接入配置与账号状态汇总' },
+        { method: 'GET',    path: '/api/api-keys',                desc: '获取脱敏后的托管 API Key 列表' },
+        { method: 'GET',    path: '/api/api-keys/options',        desc: '获取可绑定的供应商与账号选项' },
+        { method: 'POST',   path: '/api/api-keys',                desc: '创建供应商/账号绑定 API Key' },
+        { method: 'PUT',    path: '/api/api-keys/:id',            desc: '更新 API Key 绑定或启用状态' },
+        { method: 'POST',   path: '/api/api-keys/:id/reset',      desc: '重置 API Key 并返回一次性明文' },
+        { method: 'DELETE', path: '/api/api-keys/:id',            desc: '删除 API Key' }
     ]},
     { group: '3. 配置管理与维护 (Configuration)', routes: [
         { method: 'GET',    path: '/api/config',                  desc: '获取全量配置内容' },

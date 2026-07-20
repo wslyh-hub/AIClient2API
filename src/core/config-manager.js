@@ -103,6 +103,8 @@ function normalizeConfiguredProviders(config) {
 export async function initializeConfig(args = process.argv.slice(2), configFilePath = 'configs/config.json') {
     const defaultConfig = {
         REQUIRED_API_KEY: "123456",
+        API_KEYS_FILE_PATH: 'configs/api_keys.json',
+        REQUIRED_API_KEY_BINDING: { provider: null, accountUuid: null },
         SERVER_PORT: 3000,
         HOST: '0.0.0.0',
         MODEL_PROVIDER: MODEL_PROVIDER.GEMINI_CLI,
@@ -179,6 +181,8 @@ export async function initializeConfig(args = process.argv.slice(2), configFileP
     // type: 'string' | 'int' | 'bool' | 'enum'
     const cliArgDefs = [
         { flag: '--api-key',              configKey: 'REQUIRED_API_KEY',       type: 'string' },
+        { flag: '--api-key-provider',     configKey: '_CLI_API_KEY_PROVIDER',  type: 'string' },
+        { flag: '--api-key-account-uuid', configKey: '_CLI_API_KEY_ACCOUNT_UUID', type: 'string' },
         { flag: '--log-prompts',          configKey: 'PROMPT_LOG_MODE',        type: 'enum', validValues: ['console', 'file'] },
         { flag: '--port',                 configKey: 'SERVER_PORT',            type: 'int' },
         { flag: '--model-provider',       configKey: 'MODEL_PROVIDER',         type: 'string' },
@@ -246,6 +250,14 @@ export async function initializeConfig(args = process.argv.slice(2), configFileP
                 break;
         }
     }
+
+    const configuredLegacyBinding = currentConfig.REQUIRED_API_KEY_BINDING || {};
+    currentConfig.REQUIRED_API_KEY_BINDING = {
+        provider: currentConfig._CLI_API_KEY_PROVIDER ?? configuredLegacyBinding.provider ?? null,
+        accountUuid: currentConfig._CLI_API_KEY_ACCOUNT_UUID ?? configuredLegacyBinding.accountUuid ?? null
+    };
+    delete currentConfig._CLI_API_KEY_PROVIDER;
+    delete currentConfig._CLI_API_KEY_ACCOUNT_UUID;
 
     // 合并定时健康检查的 CLI 配置
     if (currentConfig.SCHEDULE_HEALTH_CHECK_ENABLED !== undefined) {

@@ -66,6 +66,7 @@ import {
     initAccessManager,
     loadAccessInfo
 } from './access-manager.js';
+import { initApiKeysManager, loadApiKeys } from './api-keys-manager.js';
 
 import {
     initUploadConfigManager,
@@ -140,7 +141,7 @@ async function initApp() {
     setConfigLoaders(loadConfigList);
 
     setSectionLoaders({
-        access: loadAccessInfo,
+        access: () => Promise.all([loadAccessInfo(), loadApiKeys()]),
         config: loadConfiguration,
         providers: loadProvidersPageData,
         'custom-models': () => window.customModelsManager?.load(),
@@ -185,6 +186,7 @@ async function initApp() {
     initEventStream();
     initFileUpload(); // 初始化文件上传功能
     initAccessManager(); // 初始化快速接入页面
+    initApiKeysManager(); // 初始化供应商/账号绑定 Key 管理
     initUploadConfigManager(); // 初始化配置管理功能
     initUsageManager(); // 初始化用量管理功能
     initImageZoom(); // 初始化图片放大功能

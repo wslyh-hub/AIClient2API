@@ -1,5 +1,10 @@
 {
     "REQUIRED_API_KEY": "123456",
+    "REQUIRED_API_KEY_BINDING": {
+      "provider": "gemini-cli-oauth",
+      "accountUuid": null
+    },
+    "API_KEYS_FILE_PATH": "configs/api_keys.json",
     "SERVER_PORT": 3000,
     "HOST": "0.0.0.0",
     "MODEL_PROVIDER": "gemini-cli-oauth",

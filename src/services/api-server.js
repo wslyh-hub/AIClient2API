@@ -9,6 +9,8 @@ import { createRequestHandler } from '../handlers/request-handler.js';
 import { discoverPlugins, getPluginManager } from '../core/plugin-manager.js';
 import { getTLSSidecar } from '../utils/tls-sidecar.js';
 import { HEALTH_CHECK } from '../utils/constants.js';
+import { buildLegacyAccessPolicy } from '../auth/api-key-manager.js';
+import { isRegisteredProvider } from '../providers/adapter.js';
 
 /**
  * @license
@@ -30,8 +32,8 @@ import { HEALTH_CHECK } from '../utils/constants.js';
  * - 强大的身份验证管理：支持多种身份验证方法，包括通过 Base64 字符串、文件路径或自动发现本地凭据的 OAuth 2.0 配置。能够自动刷新过期令牌以确保服务持续运行。
  *   Robust Authentication Management: Supports multiple authentication methods, including OAuth 2.0 configuration via Base64 strings, file paths, or automatic discovery of local credentials. Capable of automatically refreshing expired tokens to ensure continuous service operation.
  * 
- * - 灵活的 API 密钥验证：支持三种 API 密钥验证方法：`Authorization: Bearer <key>` 请求头、`x-goog-api-key` 请求头和 `?key=` URL 查询参数，可通过 `--api-key` 启动参数配置。
- *   Flexible API Key Validation: Supports three API key validation methods: `Authorization: Bearer <key>` request header, `x-goog-api-key` request header, and `?key=` URL query parameter, configurable via the `--api-key` startup parameter.
+ * - 灵活的 API 密钥验证：支持 Bearer、`x-api-key`、`x-goog-api-key` 和 `?key=`，托管 Key 可严格绑定供应商与账号。
+ *   Flexible API Key Validation: Supports Bearer, `x-api-key`, `x-goog-api-key`, and `?key=` with managed provider/account bindings.
  * 
  * - 动态系统提示管理 / Dynamic System Prompt Management:
  *   - 文件注入：通过 `--system-prompt-file` 从外部文件加载系统提示，并通过 `--system-prompt-mode` 控制其行为（覆盖或追加）。
@@ -92,6 +94,8 @@ import { HEALTH_CHECK } from '../utils/constants.js';
  * --host <address>                    服务器监听地址 / Server listening address (default: 0.0.0.0)
  * --port <number>                     服务器监听端口 / Server listening port (default: 3000)
  * --api-key <key>                     身份验证所需的 API 密钥 / Required API key for authentication (default: 123456)
+ * --api-key-provider <provider>       旧版 Key 绑定的供应商 / Provider binding for the legacy key
+ * --api-key-account-uuid <uuid>       旧版 Key 可选账号绑定 / Optional account binding for the legacy key
  * --model-provider <provider[,provider...]> AI 模型提供商 / AI model provider: openai-custom, claude-custom, gemini-cli-oauth, claude-kiro-oauth
  * --openai-api-key <key>             OpenAI API 密钥 / OpenAI API key (for openai-custom provider)
  * --openai-base-url <url>            OpenAI API 基础 URL / OpenAI API base URL (for openai-custom provider)
@@ -293,6 +297,19 @@ async function startServer() {
 
     // Initialize API services
     const services = await initApiService(CONFIG, true);
+    if (CONFIG.REQUIRED_API_KEY) {
+        const poolManager = getProviderPoolManager();
+        const legacyPolicy = buildLegacyAccessPolicy(CONFIG, {
+            isProviderValid: isRegisteredProvider,
+            accountBelongsToProvider: (provider, uuid) =>
+                Boolean(poolManager?.providerStatus?.[provider]?.some(item => item.uuid === uuid))
+        });
+        if (!legacyPolicy) {
+            logger.warn('[Auth] Legacy REQUIRED_API_KEY is disabled because REQUIRED_API_KEY_BINDING is missing or invalid.');
+        } else {
+            logger.warn(`[Auth] Legacy plaintext REQUIRED_API_KEY remains enabled for '${legacyPolicy.provider}'. Migrate it to a managed API key.`);
+        }
+    }
     
     // Initialize UI management features
     initializeUIManagement(CONFIG);

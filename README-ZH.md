@@ -367,6 +367,8 @@ docker compose up -d
 
 **🔗 提供商池**：监控活动连接、提供商健康统计、启用/禁用管理
 
+**🔑 访问 Key 管理**：生成只能访问一个供应商、并可选锁定到号池指定账号的客户端 Key
+
 **📁 配置文件**：OAuth 凭据集中管理，支持搜索过滤和文件操作
 
 **📜 实时日志**：系统日志和请求日志实时显示，带管理控制
@@ -384,6 +386,30 @@ docker compose up -d
 *   **Claude Opus** - Anthropic 史上最强模型，现已通过 Kiro, Antigravity 支持
 *   **Gemini Pro** - Google 下一代架构预览版，现已通过 Gemini, Antigravity 支持
 *   **Kimi / MiniMax** - 国内顶级旗舰模型同步支持，现已通过自定义OpenAI，Claude 支持
+
+---
+
+### 🔑 供应商与账号绑定的客户端 Key
+
+在 **Web UI → 快速接入 → 访问 Key 管理** 中创建 Key。新 Key 由服务端生成，仅显示一次；`configs/api_keys.json` 只保存 SHA-256 哈希。
+
+- 每个 Key 必须绑定一个具体供应商，不允许绑定 `auto`。
+- 可选账号 UUID；绑定后账号不可用时直接失败，不会轮换到其他账号。
+- 供应商路径、`Model-Provider`、自定义模型路由与 fallback 都不能越过 Key 的供应商边界。
+- 旧版 `REQUIRED_API_KEY` 只有配置显式绑定后才可使用：
+
+```json
+{
+  "REQUIRED_API_KEY": "legacy-secret",
+  "REQUIRED_API_KEY_BINDING": {
+    "provider": "gemini-cli-oauth",
+    "accountUuid": null
+  },
+  "API_KEYS_FILE_PATH": "configs/api_keys.json"
+}
+```
+
+对应的命令行参数为 `--api-key-provider` 和 `--api-key-account-uuid`。没有有效绑定的旧 Key 会在启动时被禁用。
 
 ---
 

@@ -118,6 +118,44 @@
         </section>
     </div>
 
+    <section class="access-panel access-panel-full api-keys-panel">
+        <div class="access-panel-header">
+            <h3><i class="fas fa-key"></i> <span data-i18n="access.keys.title">Managed API Keys</span> <span id="apiKeysCount" class="access-badge default">0</span></h3>
+            <button type="button" class="btn btn-primary btn-sm" id="createApiKey"><i class="fas fa-plus"></i> <span data-i18n="access.keys.create">Create key</span></button>
+        </div>
+        <p class="access-panel-subtitle" data-i18n="access.keys.subtitle">Every key is restricted to one provider and can optionally be locked to one account.</p>
+        <div id="apiKeysLegacyWarning" class="api-key-legacy" hidden></div>
+        <div id="apiKeysList" class="api-keys-list"><div class="status-loading"><i class="fas fa-spinner fa-spin"></i></div></div>
+    </section>
+
+    <div id="apiKeyEditorModal" class="api-key-modal" hidden>
+        <form id="apiKeyEditorForm" class="api-key-dialog">
+            <h3 id="apiKeyDialogTitle" data-i18n="access.keys.createTitle">Create API key</h3>
+            <label for="apiKeyName" data-i18n="access.keys.name">Name</label>
+            <input id="apiKeyName" class="form-control" maxlength="100" required>
+            <label for="apiKeyProvider" data-i18n="access.keys.provider">Provider</label>
+            <select id="apiKeyProvider" class="form-control" required></select>
+            <label for="apiKeyAccount" data-i18n="access.keys.account">Account (optional)</label>
+            <select id="apiKeyAccount" class="form-control"></select>
+            <div class="api-key-dialog-actions">
+                <button type="button" class="btn btn-outline" id="cancelApiKeyEditor" data-i18n="common.cancel">Cancel</button>
+                <button type="submit" class="btn btn-primary" data-i18n="common.save">Save</button>
+            </div>
+        </form>
+    </div>
+
+    <div id="apiKeySecretModal" class="api-key-modal" hidden>
+        <div class="api-key-dialog">
+            <h3 data-i18n="access.keys.secretTitle">Copy this key now</h3>
+            <p data-i18n="access.keys.secretHelp">The complete key is shown only once. It cannot be recovered after this dialog closes.</p>
+            <code id="apiKeySecretValue" class="api-key-secret"></code>
+            <div class="api-key-dialog-actions">
+                <button type="button" class="btn btn-secondary" id="copyApiKeySecret" data-i18n="access.actions.copyKey">Copy</button>
+                <button type="button" class="btn btn-primary" id="closeApiKeySecret" data-i18n="access.keys.saved">I saved it</button>
+            </div>
+        </div>
+    </div>
+
     <section class="access-panel access-panel-full">
         <div class="access-panel-header">
             <h3><i class="fas fa-window-restore"></i> <span data-i18n="access.snippets.title">客户端配置片段</span></h3>

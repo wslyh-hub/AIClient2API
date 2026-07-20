@@ -15,6 +15,11 @@ import {
 } from '../utils/provider-utils.js';
 import { withFileLock, atomicWriteFile } from '../utils/file-lock.js';
 import { MODEL_PROVIDER } from '../utils/constants.js';
+import {
+    assertAccessPolicySelection,
+    enforceRequestedProvider,
+    getAccessPolicySelectionOptions
+} from '../auth/access-policy.js';
 
 // 存储 ProviderPoolManager 实例
 let providerPoolManager = null;
@@ -408,7 +413,10 @@ async function _resolveEffectiveRouting(config, requestedModel) {
 export async function getApiService(config, requestedModel = null, options = {}) {
     // 1. 前置路由解析
     const { effectiveProvider, actualModelName } = await _resolveEffectiveRouting(config, requestedModel);
-    config.MODEL_PROVIDER = effectiveProvider;
+    config.MODEL_PROVIDER = config.ACCESS_POLICY
+        ? enforceRequestedProvider(config.ACCESS_POLICY, effectiveProvider)
+        : effectiveProvider;
+    const selectionOptions = getAccessPolicySelectionOptions(config, options);
 
     // 模型列表特殊场景：AUTO 且无模型名
     if (effectiveProvider === MODEL_PROVIDER.AUTO && !actualModelName) return null;
@@ -418,7 +426,7 @@ export async function getApiService(config, requestedModel = null, options = {})
     if (providerPoolManager && ((config.providerPools && config.providerPools[config.MODEL_PROVIDER]) || isPoolable)) {
         // 如果有号池管理器，并且当前模型提供者类型有对应的号池（或属于号池类型提供商），则从号池中选择一个提供者配置
         // selectProvider 现在是异步的，使用链式锁确保并发安全
-        const selectedProviderConfig = await providerPoolManager.selectProvider(config.MODEL_PROVIDER, actualModelName, { ...options, skipUsageCount: true });
+        const selectedProviderConfig = await providerPoolManager.selectProvider(config.MODEL_PROVIDER, actualModelName, { ...selectionOptions, skipUsageCount: true });
         if (selectedProviderConfig) {
             // 合并选中的提供者配置到当前请求的 config 中
             serviceConfig = deepmerge(config, selectedProviderConfig);
@@ -436,6 +444,7 @@ export async function getApiService(config, requestedModel = null, options = {})
         // 如果在 AUTO 模式下依然没能解析出具体提供商，则报错
         throw new Error(`[API Service] Auto-routing failed: Model name must include a provider prefix (e.g., 'provider:model'). Received: '${actualModelName}'`);
     }
+    assertAccessPolicySelection(config.ACCESS_POLICY, config.MODEL_PROVIDER, serviceConfig.uuid || null);
     return getServiceAdapter(serviceConfig);
 }
 
@@ -449,7 +458,10 @@ export async function getApiService(config, requestedModel = null, options = {})
 export async function getApiServiceWithFallback(config, requestedModel = null, options = {}) {
     // 1. 前置路由解析
     const { effectiveProvider, actualModelName } = await _resolveEffectiveRouting(config, requestedModel);
-    config.MODEL_PROVIDER = effectiveProvider;
+    config.MODEL_PROVIDER = config.ACCESS_POLICY
+        ? enforceRequestedProvider(config.ACCESS_POLICY, effectiveProvider)
+        : effectiveProvider;
+    const selectionOptions = getAccessPolicySelectionOptions(config, options);
 
     // 模型列表特殊场景：AUTO 且无模型名
     if (effectiveProvider === MODEL_PROVIDER.AUTO && !actualModelName) {
@@ -474,13 +486,13 @@ export async function getApiServiceWithFallback(config, requestedModel = null, o
              selectedResult = await providerPoolManager.acquireSlotWithFallback(
                 config.MODEL_PROVIDER,
                 actualModelName,
-                options
+                selectionOptions
             );
         } else {
             selectedResult = await providerPoolManager.selectProviderWithFallback(
                 config.MODEL_PROVIDER,
                 actualModelName,
-                { ...options, skipUsageCount: true }
+                { ...selectionOptions, skipUsageCount: true }
             );
         }
         
@@ -511,6 +523,7 @@ export async function getApiServiceWithFallback(config, requestedModel = null, o
     }
     
     const service = getServiceAdapter(serviceConfig);
+    assertAccessPolicySelection(config.ACCESS_POLICY, actualProviderType, selectedUuid || serviceConfig.uuid || null);
     
     return {
         service,

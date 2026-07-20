@@ -16,6 +16,7 @@ import * as updateApi from '../ui-modules/update-api.js';
 import * as oauthApi from '../ui-modules/oauth-api.js';
 import * as customModelsApi from '../ui-modules/custom-models-api.js';
 import * as accessApi from '../ui-modules/access-api.js';
+import * as apiKeysApi from '../ui-modules/api-keys-api.js';
 import * as eventBroadcast from '../ui-modules/event-broadcast.js';
 import { HELP_DATA, API_GUIDE_DATA, API_EXAMPLES, formatHelpText, formatApiGuideText } from '../utils/docs-data.js';
 
@@ -119,6 +120,27 @@ export async function handleUIApiRequests(method, pathParam, req, res, currentCo
     // Get access overview information for the simplified connection page
     if (method === 'GET' && pathParam === '/api/access-info') {
         return await accessApi.handleGetAccessInfo(req, res, currentConfig, providerPoolManager);
+    }
+
+    if (method === 'GET' && pathParam === '/api/api-keys') {
+        return await apiKeysApi.handleGetApiKeys(req, res, currentConfig, providerPoolManager);
+    }
+    if (method === 'GET' && pathParam === '/api/api-keys/options') {
+        return await apiKeysApi.handleGetApiKeyOptions(req, res, currentConfig, providerPoolManager);
+    }
+    if (method === 'POST' && pathParam === '/api/api-keys') {
+        return await apiKeysApi.handleCreateApiKey(req, res, currentConfig, providerPoolManager);
+    }
+    const apiKeyResetMatch = pathParam.match(/^\/api\/api-keys\/([^/]+)\/reset$/);
+    if (method === 'POST' && apiKeyResetMatch) {
+        return await apiKeysApi.handleResetApiKey(req, res, currentConfig, providerPoolManager, decodeURIComponent(apiKeyResetMatch[1]));
+    }
+    const apiKeyMatch = pathParam.match(/^\/api\/api-keys\/([^/]+)$/);
+    if (method === 'PUT' && apiKeyMatch) {
+        return await apiKeysApi.handleUpdateApiKey(req, res, currentConfig, providerPoolManager, decodeURIComponent(apiKeyMatch[1]));
+    }
+    if (method === 'DELETE' && apiKeyMatch) {
+        return await apiKeysApi.handleDeleteApiKey(req, res, currentConfig, providerPoolManager, decodeURIComponent(apiKeyMatch[1]));
     }
 
     // Update configuration

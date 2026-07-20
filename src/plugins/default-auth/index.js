@@ -9,45 +9,45 @@
  * 4. URL query: ?key=<key>
  */
 
+import crypto from 'crypto';
 import logger from '../../utils/logger.js';
+import {
+    buildLegacyAccessPolicy,
+    extractPresentedApiKey,
+    getApiKeyManager
+} from '../../auth/api-key-manager.js';
 
-/**
- * 检查请求是否已授权
- * @param {http.IncomingMessage} req - HTTP 请求
- * @param {URL} requestUrl - 解析后的 URL
- * @param {string} requiredApiKey - 所需的 API Key
- * @returns {boolean}
- */
-function isAuthorized(req, requestUrl, requiredApiKey) {
-    const authHeader = req.headers['authorization'];
-    const queryKey = requestUrl.searchParams.get('key');
-    const googApiKey = req.headers['x-goog-api-key'];
-    const claudeApiKey = req.headers['x-api-key'];
+/** Constant-time comparison for the legacy plaintext compatibility key. */
+function timingSafeStringEqual(left, right) {
+    if (typeof left !== 'string' || typeof right !== 'string') return false;
+    const leftBuffer = Buffer.from(left);
+    const rightBuffer = Buffer.from(right);
+    return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
+}
 
-    // Check for Bearer token in Authorization header (OpenAI style)
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-        const token = authHeader.substring(7);
-        if (token === requiredApiKey) {
-            return true;
-        }
-    }
+function defaultAccountBelongsToProvider(config, provider, uuid) {
+    const pool = config?._providerPoolManager?.providerStatus?.[provider];
+    return Array.isArray(pool) && pool.some(item => item.uuid === uuid);
+}
 
-    // Check for API key in URL query parameter (Gemini style)
-    if (queryKey === requiredApiKey) {
-        return true;
-    }
+export async function authenticateClientKey(req, requestUrl, config, dependencies = {}) {
+    const presentedKey = extractPresentedApiKey(req, requestUrl);
+    if (!presentedKey) return null;
 
-    // Check for API key in x-goog-api-key header (Gemini style)
-    if (googApiKey === requiredApiKey) {
-        return true;
-    }
+    const manager = dependencies.manager || await getApiKeyManager(config);
+    const managedPolicy = await manager.authenticate(presentedKey);
+    if (managedPolicy) return Object.freeze({ ...managedPolicy });
 
-    // Check for API key in x-api-key header (Claude style)
-    if (claudeApiKey === requiredApiKey) {
-        return true;
-    }
-
-    return false;
+    if (!config?.REQUIRED_API_KEY || !config?.REQUIRED_API_KEY_BINDING?.provider) return null;
+    const isProviderValid = dependencies.isProviderValid ||
+        (await import('../../providers/adapter.js')).isRegisteredProvider;
+    const legacyPolicy = buildLegacyAccessPolicy(config, {
+        isProviderValid,
+        accountBelongsToProvider: dependencies.accountBelongsToProvider ||
+            ((provider, uuid) => defaultAccountBelongsToProvider(config, provider, uuid))
+    });
+    if (!legacyPolicy || !timingSafeStringEqual(presentedKey, config.REQUIRED_API_KEY)) return null;
+    return Object.freeze({ ...legacyPolicy });
 }
 
 /**
@@ -74,10 +74,13 @@ const defaultAuthPlugin = {
      * @returns {Promise<{handled: boolean, authorized: boolean|null}>}
      */
     async authenticate(req, res, requestUrl, config) {
-        // 执行默认认证
-        if (isAuthorized(req, requestUrl, config.REQUIRED_API_KEY)) {
-            // 认证成功
-            return { handled: false, authorized: true };
+        const accessPolicy = await authenticateClientKey(req, requestUrl, config);
+        if (accessPolicy) {
+            return {
+                handled: false,
+                authorized: true,
+                data: { ACCESS_POLICY: accessPolicy }
+            };
         }
 
         // 认证失败，记录日志但不发送响应（由 request-handler 统一处理）

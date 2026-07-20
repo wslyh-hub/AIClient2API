@@ -14,6 +14,7 @@ import { PROMPT_LOG_FILENAME } from '../core/config-manager.js';
 import { getPluginManager } from '../core/plugin-manager.js';
 import { randomUUID } from 'crypto';
 import { handleGrokAssetsProxy } from '../utils/grok-assets-proxy.js';
+import { enforceRequestedProvider } from '../auth/access-policy.js';
 
 /**
  * Generate a short unique request ID (8 characters)
@@ -40,6 +41,7 @@ export function createRequestHandler(config, providerPoolManager) {
                 // Deep copy the config for each request to allow dynamic modification
                 const currentConfig = deepmerge({}, config);
                 currentConfig._monitorRequestId = requestId;
+                currentConfig._providerPoolManager = providerPoolManager;
                 
                 // 计算当前请求的基础 URL
                 const protocol = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
@@ -59,7 +61,7 @@ export function createRequestHandler(config, providerPoolManager) {
                     // Set CORS headers for all requests
                     res.setHeader('Access-Control-Allow-Origin', '*');
                     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, PATCH');
-                    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-goog-api-key, Model-Provider, X-Requested-With, Accept, Origin');
+                    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-api-key, x-goog-api-key, Model-Provider, X-Requested-With, Accept, Origin');
                     res.setHeader('Access-Control-Max-Age', '86400'); // 24 hours cache for preflight
 
                     // Handle CORS preflight requests
@@ -127,12 +129,6 @@ export function createRequestHandler(config, providerPoolManager) {
                         return true;
                     }
 
-                    // Grok assets proxy endpoint
-                    if (method === 'GET' && path === '/api/grok/assets') {
-                        await handleGrokAssetsProxy(req, res, currentConfig, providerPoolManager);
-                        return true;
-                    }
-
                     // providers health endpoint
                     // url params: provider[string], customName[string], unhealthRatioThreshold[float]
                     // 支持provider, customName过滤记录 
@@ -169,11 +165,12 @@ export function createRequestHandler(config, providerPoolManager) {
 
                     // Handle API requests
                     // Allow overriding MODEL_PROVIDER via request header
+                    const explicitlyRequestedProviders = [];
                     const modelProviderHeader = req.headers['model-provider'];
                     if (modelProviderHeader) {
                         if (isRegisteredProvider(modelProviderHeader)) {
-                            currentConfig.MODEL_PROVIDER = modelProviderHeader;
-                            logger.info(`[Config] MODEL_PROVIDER overridden by header to: ${currentConfig.MODEL_PROVIDER}`);
+                            explicitlyRequestedProviders.push(modelProviderHeader);
+                            logger.info(`[Config] MODEL_PROVIDER requested by header: ${modelProviderHeader}`);
                         } else {
                             logger.warn(`[Config] Provider ${modelProviderHeader} in header is not available.`);
                             handleError(res, { status: 400, message: `Provider ${modelProviderHeader} in header is not available.` }, currentConfig.MODEL_PROVIDER, null, req);
@@ -190,8 +187,8 @@ export function createRequestHandler(config, providerPoolManager) {
                         const isAutoMode = firstSegment === MODEL_PROVIDER.AUTO;
 
                         if (firstSegment && (isValidProvider || isAutoMode)) {
-                            currentConfig.MODEL_PROVIDER = firstSegment;
-                            logger.info(`[Config] MODEL_PROVIDER overridden by path segment to: ${currentConfig.MODEL_PROVIDER}`);
+                            explicitlyRequestedProviders.push(firstSegment);
+                            logger.info(`[Config] MODEL_PROVIDER requested by path segment: ${firstSegment}`);
                             pathSegments.shift();
                             path = '/' + pathSegments.join('/');
                             requestUrl.pathname = path;
@@ -213,8 +210,30 @@ export function createRequestHandler(config, providerPoolManager) {
                     }
                     if (!authResult.authorized) {
                         // 没有认证插件授权，使用 handleError 返回 401
-                        handleError(res, { status: 401, message: 'Unauthorized: API key is invalid or missing.' }, currentConfig.MODEL_PROVIDER, null, req);
+                        handleError(res, { status: 401, code: 'INVALID_API_KEY', message: 'Unauthorized: API key is invalid or missing.' }, currentConfig.MODEL_PROVIDER, null, req);
                         return;
+                    }
+
+                    if (currentConfig.ACCESS_POLICY) {
+                        try {
+                            const accessPolicy = Object.freeze({ ...currentConfig.ACCESS_POLICY });
+                            for (const requestedProvider of explicitlyRequestedProviders) {
+                                enforceRequestedProvider(accessPolicy, requestedProvider);
+                            }
+                            currentConfig.MODEL_PROVIDER = enforceRequestedProvider(accessPolicy, null);
+                            Object.defineProperty(currentConfig, 'ACCESS_POLICY', {
+                                value: accessPolicy,
+                                enumerable: false,
+                                writable: false,
+                                configurable: false
+                            });
+                        } catch (error) {
+                            handleError(res, error, currentConfig.MODEL_PROVIDER, null, req);
+                            return;
+                        }
+                    } else if (explicitlyRequestedProviders.length > 0) {
+                        // Preserve routing behavior for independent auth plugins that do not use managed client keys.
+                        currentConfig.MODEL_PROVIDER = explicitlyRequestedProviders.at(-1);
                     }
                     
                     // 2. 执行普通中间件（type!='auth' 的插件）
@@ -222,6 +241,20 @@ export function createRequestHandler(config, providerPoolManager) {
                     if (middlewareResult.handled) {
                         // 中间件已处理请求
                         return;
+                    }
+
+                    // Grok assets proxy accesses an upstream provider and must be covered by client-key policy.
+                    if (method === 'GET' && path === '/api/grok/assets') {
+                        try {
+                            if (currentConfig.ACCESS_POLICY) {
+                                enforceRequestedProvider(currentConfig.ACCESS_POLICY, 'grok-web');
+                            }
+                        } catch (error) {
+                            handleError(res, error, currentConfig.MODEL_PROVIDER, null, req);
+                            return;
+                        }
+                        await handleGrokAssetsProxy(req, res, currentConfig, providerPoolManager);
+                        return true;
                     }
 
                     // Handle count_tokens requests (Anthropic API compatible)

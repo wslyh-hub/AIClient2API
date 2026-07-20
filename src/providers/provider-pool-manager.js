@@ -13,6 +13,7 @@ import {
 } from './provider-models.js';
 import { broadcastEvent } from '../ui-modules/event-broadcast.js';
 import { ENDPOINT_TYPE } from '../utils/common.js';
+import { createAccessPolicyError } from '../auth/access-policy.js';
 
 function getCustomModelAliasesForProvider(config, providerType) {
     const customModels = Array.isArray(config?.customModels) ? config.customModels : [];
@@ -1028,12 +1029,39 @@ export class ProviderPoolManager {
         // 提前计算池中最小序列号，避免在排序算法中重复 O(N) 计算
         const minSeq = Math.min(...availableProviders.map(p => p.config._lastSelectionSeq || 0));
 
-        let availableAndHealthyProviders = availableProviders.filter(p =>
-            p.config.isHealthy && !p.config.isDisabled && !p.config.needsRefresh
-        );
+        let availableAndHealthyProviders;
+        if (options.requiredUuid) {
+            const requiredProvider = availableProviders.find(provider => provider.uuid === options.requiredUuid);
+            if (!requiredProvider || !requiredProvider.config.isHealthy ||
+                requiredProvider.config.isDisabled || requiredProvider.config.needsRefresh) {
+                throw createAccessPolicyError(
+                    503,
+                    'BOUND_ACCOUNT_UNAVAILABLE',
+                    `The bound account '${options.requiredUuid}' is unavailable for provider '${providerType}'.`
+                );
+            }
+
+            if (requestedModel) {
+                const supportedModels = normalizeModelIds(requiredProvider.config.supportedModels);
+                const explicitlyUnsupported = Array.isArray(requiredProvider.config.notSupportedModels) &&
+                    requiredProvider.config.notSupportedModels.includes(requestedModel);
+                if ((supportedModels.length > 0 && !supportedModels.includes(requestedModel)) || explicitlyUnsupported) {
+                    throw createAccessPolicyError(
+                        400,
+                        'BOUND_ACCOUNT_MODEL_UNSUPPORTED',
+                        `The bound account '${options.requiredUuid}' does not support model '${requestedModel}'.`
+                    );
+                }
+            }
+            availableAndHealthyProviders = [requiredProvider];
+        } else {
+            availableAndHealthyProviders = availableProviders.filter(p =>
+                p.config.isHealthy && !p.config.isDisabled && !p.config.needsRefresh
+            );
+        }
 
         // 如果指定了模型，则排除不支持该模型的提供商
-        if (requestedModel) {
+        if (requestedModel && !options.requiredUuid) {
             const modelFilteredProviders = availableAndHealthyProviders.filter(p => {
                 const supportedModels = getConfiguredSupportedModels(providerType, p.config);
                 if (supportedModels.length > 0) {
@@ -1106,7 +1134,7 @@ export class ProviderPoolManager {
         const typesToTry = [providerType];
         
         const fallbackTypes = this.fallbackChain[providerType] || [];
-        if (Array.isArray(fallbackTypes)) {
+        if (!options.strictProvider && Array.isArray(fallbackTypes)) {
             typesToTry.push(...fallbackTypes);
         }
 
@@ -1156,7 +1184,7 @@ export class ProviderPoolManager {
             const targetProviderType = mapping.targetProviderType;
             const targetModel = mapping.targetModel;
 
-            if (targetProviderType && targetModel) {
+            if (targetProviderType && targetModel && (!options.strictProvider || targetProviderType === providerType)) {
                 if (this.providerStatus[targetProviderType] && this.providerStatus[targetProviderType].length > 0) {
                     try {
                         const selectedConfig = await this.acquireSlot(targetProviderType, targetModel, options);
@@ -1169,8 +1197,9 @@ export class ProviderPoolManager {
                             };
                         }
                     } catch (err) {
+                        if (options.strictProvider || options.requiredUuid) throw err;
                         // 如果目标类型繁忙，尝试它的 fallback chain
-                        const targetFallbackTypes = this.fallbackChain[targetProviderType] || [];
+                        const targetFallbackTypes = options.strictProvider ? [] : (this.fallbackChain[targetProviderType] || []);
                         for (const fallbackType of targetFallbackTypes) {
                              const targetProtocol = getProtocolPrefix(targetProviderType);
                              const fallbackProtocol = getProtocolPrefix(fallbackType);
@@ -1238,7 +1267,7 @@ export class ProviderPoolManager {
         const typesToTry = [providerType];
         
         const fallbackTypes = this.fallbackChain[providerType] || [];
-        if (Array.isArray(fallbackTypes)) {
+        if (!options.strictProvider && Array.isArray(fallbackTypes)) {
             typesToTry.push(...fallbackTypes);
         }
 
@@ -1298,7 +1327,7 @@ export class ProviderPoolManager {
             const targetProviderType = mapping.targetProviderType;
             const targetModel = mapping.targetModel;
 
-            if (targetProviderType && targetModel) {
+            if (targetProviderType && targetModel && (!options.strictProvider || targetProviderType === providerType)) {
                 this._log('info', `Trying Model Fallback Mapping for ${requestedModel}: -> ${targetProviderType} (${targetModel})`);
                 
                 // 递归调用 selectProviderWithFallback，但这次针对目标提供商类型

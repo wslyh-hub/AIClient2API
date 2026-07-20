@@ -8,6 +8,7 @@ import { convertData, getOpenAIStreamChunkStop } from '../convert/convert.js';
 import { ProviderStrategyFactory } from './provider-strategies.js';
 import { getPluginManager } from '../core/plugin-manager.js';
 import { MODEL_PROTOCOL_PREFIX, MODEL_PROVIDER } from './constants.js';
+import { enforceRequestedProvider } from '../auth/access-policy.js';
 
 // ==================== 时间与时区 ====================
 
@@ -1739,6 +1740,9 @@ export async function handleContentGenerationRequest(req, res, service, endpoint
         logger.info(`[Custom Model] Resolved '${model}' to actual model '${customRouting.actualModel}'`);
         
         if (customRouting.actualProvider && customRouting.actualProvider !== CONFIG.MODEL_PROVIDER) {
+            if (CONFIG.ACCESS_POLICY) {
+                enforceRequestedProvider(CONFIG.ACCESS_POLICY, customRouting.actualProvider);
+            }
             CONFIG.MODEL_PROVIDER = customRouting.actualProvider;
             toProvider = customRouting.actualProvider;
             logger.info(`[Custom Model] Switched provider to '${CONFIG.MODEL_PROVIDER}' based on custom model config`);
@@ -1838,7 +1842,9 @@ export async function handleContentGenerationRequest(req, res, service, endpoint
     // - 底层重试：同一凭证遇到 429/5xx 时的重试
     // - 凭证切换重试：凭证被标记不健康后切换到其他凭证
     // 当没有不同的健康凭证可用时，重试会自动停止
-    const credentialSwitchMaxRetries = CONFIG.CREDENTIAL_SWITCH_MAX_RETRIES || 5;
+    const credentialSwitchMaxRetries = CONFIG.ACCESS_POLICY?.strictAccount
+        ? 0
+        : (CONFIG.CREDENTIAL_SWITCH_MAX_RETRIES || 5);
     const retryContext = { CONFIG, currentRetry: 0, maxRetries: credentialSwitchMaxRetries };
     
     if (isStream) {
@@ -2047,7 +2053,7 @@ export function handleError(res, error, provider = null, fromProvider = null, re
     const errorPayload = {
         error: {
             message: errorMessage,
-            code: statusCode,
+            code: typeof error.code === 'string' ? error.code : statusCode,
             suggestions: suggestions,
             details: error.response?.data
         }
@@ -2342,6 +2348,7 @@ function createErrorResponse(error, fromProvider) {
     const rawStatusCode = error.status || error.code || 500;
     const statusCode = ensureValidStatusCode(rawStatusCode);
     const errorMessage = error.message || "An error occurred during processing.";
+    const symbolicCode = typeof error.code === 'string' ? error.code : null;
     
     // 根据 HTTP 状态码映射错误类型
     const getErrorType = (code) => {
@@ -2370,7 +2377,7 @@ function createErrorResponse(error, fromProvider) {
                 error: {
                     message: errorMessage,
                     type: getErrorType(statusCode),
-                    code: getErrorType(statusCode)  // OpenAI 使用 code 字段作为核心判断
+                    code: symbolicCode || getErrorType(statusCode)  // OpenAI 使用 code 字段作为核心判断
                 }
             };
             
@@ -2380,7 +2387,7 @@ function createErrorResponse(error, fromProvider) {
                 error: {
                     type: getErrorType(statusCode),
                     message: errorMessage,
-                    code: getErrorType(statusCode)
+                    code: symbolicCode || getErrorType(statusCode)
                 }
             };
             
@@ -2390,7 +2397,8 @@ function createErrorResponse(error, fromProvider) {
                 type: "error",  // 核心区分标记
                 error: {
                     type: getErrorType(statusCode),  // Claude 使用 error.type 作为核心判断
-                    message: errorMessage
+                    message: errorMessage,
+                    ...(symbolicCode ? { code: symbolicCode } : {})
                 }
             };
             
@@ -2400,7 +2408,8 @@ function createErrorResponse(error, fromProvider) {
                 error: {
                     code: statusCode,
                     message: errorMessage,
-                    status: getGeminiStatus(statusCode)  // Gemini 使用 status 作为核心判断
+                    status: getGeminiStatus(statusCode),  // Gemini 使用 status 作为核心判断
+                    ...(symbolicCode ? { reason: symbolicCode } : {})
                 }
             };
             
@@ -2410,7 +2419,7 @@ function createErrorResponse(error, fromProvider) {
                 error: {
                     message: errorMessage,
                     type: getErrorType(statusCode),
-                    code: getErrorType(statusCode)
+                    code: symbolicCode || getErrorType(statusCode)
                 }
             };
     }
