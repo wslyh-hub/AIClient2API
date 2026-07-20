@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 function parseJson(value, fallback = null) {
     if (!value) return fallback;
     try {
@@ -13,6 +15,7 @@ function normalizeMemory(row) {
         id: row.id,
         apiKeyHash: row.api_key_hash,
         content: row.content,
+        contentHash: row.content_hash,
         sourceText: row.source_text,
         trigger: row.trigger,
         embeddingModel: row.embedding_model,
@@ -29,6 +32,52 @@ function toBoundedInteger(value, fallback, min, max) {
     const number = Number(value);
     if (!Number.isInteger(number)) return fallback;
     return Math.min(Math.max(number, min), max);
+}
+
+function normalizeContentForHash(content) {
+    return String(content ?? '')
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .replace(/[.,!?;:，。！？；：]+$/u, '')
+        .trim()
+        .replace(/[A-Z]/g, character => character.toLowerCase());
+}
+
+export function createContentHash(content) {
+    return createHash('sha256')
+        .update(normalizeContentForHash(content), 'utf8')
+        .digest('hex');
+}
+
+export async function migrateContentHashes(pool, { batchSize = 500 } = {}) {
+    const safeBatchSize = toBoundedInteger(batchSize, 500, 1, 5000);
+    let lastId = 0;
+    let migrated = 0;
+
+    while (true) {
+        const [rows] = await pool.execute(
+            `SELECT id, content
+             FROM memory_entries
+             WHERE content_hash IS NULL AND id > ?
+             ORDER BY id ASC
+             LIMIT ${safeBatchSize}`,
+            [lastId]
+        );
+        if (!rows.length) break;
+
+        for (const row of rows) {
+            const [result] = await pool.execute(
+                'UPDATE memory_entries SET content_hash = ? WHERE id = ? AND content_hash IS NULL',
+                [createContentHash(row.content), row.id]
+            );
+            migrated += Number(result?.affectedRows ?? 1);
+        }
+
+        lastId = rows[rows.length - 1].id;
+        if (rows.length < safeBatchSize) break;
+    }
+
+    return migrated;
 }
 
 export function buildListMemoriesQuery({ apiKeyHash, status, q, limit = 50, offset = 0 } = {}) {
@@ -59,9 +108,12 @@ export function buildListMemoriesQuery({ apiKeyHash, status, q, limit = 50, offs
     return { sql, params };
 }
 
-export async function createMySqlMemoryStore(config) {
-    const mysql = await import('mysql2/promise');
-    const pool = mysql.createPool(config.mysqlUrl);
+export async function createMySqlMemoryStore(config, dependencies = {}) {
+    let pool = dependencies.pool;
+    if (!pool) {
+        const mysql = await import('mysql2/promise');
+        pool = mysql.createPool(config.mysqlUrl);
+    }
 
     async function init() {
         await pool.query(`
@@ -69,6 +121,7 @@ export async function createMySqlMemoryStore(config) {
                 id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
                 api_key_hash VARCHAR(128) NOT NULL,
                 content TEXT NOT NULL,
+                content_hash CHAR(64) NULL,
                 source_text TEXT NULL,
                 \`trigger\` VARCHAR(64) NULL,
                 embedding_model VARCHAR(128) NULL,
@@ -82,6 +135,37 @@ export async function createMySqlMemoryStore(config) {
                 FULLTEXT INDEX ft_memory_entries_content (content, source_text)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
         `);
+
+        const [contentHashColumns] = await pool.execute(`
+            SELECT 1 AS present
+            FROM information_schema.columns
+            WHERE table_schema = DATABASE()
+              AND table_name = 'memory_entries'
+              AND column_name = 'content_hash'
+            LIMIT 1
+        `);
+        if (contentHashColumns.length === 0) {
+            await pool.query('ALTER TABLE memory_entries ADD COLUMN content_hash CHAR(64) NULL');
+        }
+
+        await migrateContentHashes(pool, {
+            batchSize: config.migrationBatchSize
+        });
+
+        const [contentHashIndexes] = await pool.execute(`
+            SELECT 1 AS present
+            FROM information_schema.statistics
+            WHERE table_schema = DATABASE()
+              AND table_name = 'memory_entries'
+              AND index_name = 'idx_memory_api_content_hash'
+            LIMIT 1
+        `);
+        if (contentHashIndexes.length === 0) {
+            await pool.query(`
+                CREATE INDEX idx_memory_api_content_hash
+                ON memory_entries (api_key_hash, content_hash, status)
+            `);
+        }
 
         await pool.query(`
             CREATE TABLE IF NOT EXISTS memory_events (
@@ -99,13 +183,15 @@ export async function createMySqlMemoryStore(config) {
     }
 
     async function insertMemory(memory) {
+        const contentHash = memory.contentHash || createContentHash(memory.content);
         const [result] = await pool.execute(
             `INSERT INTO memory_entries
-                (api_key_hash, content, source_text, \`trigger\`, embedding_model, embedding_dim, status, metadata_json)
-             VALUES (?, ?, ?, ?, ?, ?, 'active', ?)`,
+                (api_key_hash, content, content_hash, source_text, \`trigger\`, embedding_model, embedding_dim, status, metadata_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
             [
                 memory.apiKeyHash,
                 memory.content,
+                contentHash,
                 memory.sourceText || null,
                 memory.trigger || null,
                 memory.embeddingModel || null,
@@ -116,9 +202,45 @@ export async function createMySqlMemoryStore(config) {
 
         return {
             ...memory,
+            contentHash,
             id: result.insertId,
             status: 'active'
         };
+    }
+
+    async function findActiveByContentHash(apiKeyHash, contentHash) {
+        const [rows] = await pool.execute(
+            `SELECT * FROM memory_entries
+             WHERE api_key_hash = ? AND content_hash = ? AND status = 'active'
+             ORDER BY id ASC
+             LIMIT 1`,
+            [apiKeyHash, contentHash]
+        );
+        return normalizeMemory(rows[0]);
+    }
+
+    async function setMemoryStatus(id, status, metadata) {
+        if (metadata === undefined) {
+            await pool.execute('UPDATE memory_entries SET status = ? WHERE id = ?', [status, id]);
+            return;
+        }
+
+        await pool.execute(
+            `UPDATE memory_entries
+             SET status = ?,
+                 metadata_json = JSON_MERGE_PATCH(COALESCE(metadata_json, JSON_OBJECT()), ?)
+             WHERE id = ?`,
+            [status, JSON.stringify(metadata || {}), id]
+        );
+    }
+
+    async function markIndexPending(id, metadata = {}) {
+        await pool.execute(
+            `UPDATE memory_entries
+             SET metadata_json = JSON_MERGE_PATCH(COALESCE(metadata_json, JSON_OBJECT()), ?)
+             WHERE id = ?`,
+            [JSON.stringify({ ...metadata, indexStatus: 'pending' }), id]
+        );
     }
 
     async function listMemories({ apiKeyHash, status, q, limit = 50, offset = 0 } = {}) {
@@ -179,9 +301,14 @@ export async function createMySqlMemoryStore(config) {
     }
 
     async function listActiveMemoriesForReindex({ limit = 1000, offset = 0 } = {}) {
+        const safeLimit = toBoundedInteger(limit, 1000, 1, 5000);
+        const safeOffset = toBoundedInteger(offset, 0, 0, 1000000);
         const [rows] = await pool.execute(
-            `SELECT * FROM memory_entries WHERE status = 'active' ORDER BY id ASC LIMIT ? OFFSET ?`,
-            [Number(limit), Number(offset)]
+            `SELECT * FROM memory_entries
+             WHERE status = 'active'
+             ORDER BY id ASC
+             LIMIT ${safeLimit} OFFSET ${safeOffset}`,
+            []
         );
         return rows.map(normalizeMemory);
     }
@@ -206,6 +333,9 @@ export async function createMySqlMemoryStore(config) {
     return {
         init,
         insertMemory,
+        findActiveByContentHash,
+        setMemoryStatus,
+        markIndexPending,
         listMemories,
         getMemory,
         updateMemory,
