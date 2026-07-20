@@ -80,7 +80,16 @@ export async function migrateContentHashes(pool, { batchSize = 500 } = {}) {
     return migrated;
 }
 
-export function buildListMemoriesQuery({ apiKeyHash, status, q, limit = 50, offset = 0 } = {}) {
+export function buildListMemoriesQuery({
+    apiKeyHash,
+    status,
+    category,
+    triggerSource,
+    indexStatus,
+    q,
+    limit = 50,
+    offset = 0
+} = {}) {
     const where = [];
     const params = [];
     if (apiKeyHash) {
@@ -92,6 +101,18 @@ export function buildListMemoriesQuery({ apiKeyHash, status, q, limit = 50, offs
         params.push(status);
     } else {
         where.push("status <> 'deleted'");
+    }
+    if (category) {
+        where.push("JSON_UNQUOTE(JSON_EXTRACT(metadata_json, '$.semanticCategory')) = ?");
+        params.push(category);
+    }
+    if (triggerSource) {
+        where.push("JSON_UNQUOTE(JSON_EXTRACT(metadata_json, '$.triggerSource')) = ?");
+        params.push(triggerSource);
+    }
+    if (indexStatus) {
+        where.push("JSON_UNQUOTE(JSON_EXTRACT(metadata_json, '$.indexStatus')) = ?");
+        params.push(indexStatus);
     }
     if (q) {
         where.push('(content LIKE ? OR source_text LIKE ?)');
@@ -243,8 +264,26 @@ export async function createMySqlMemoryStore(config, dependencies = {}) {
         );
     }
 
-    async function listMemories({ apiKeyHash, status, q, limit = 50, offset = 0 } = {}) {
-        const { sql, params } = buildListMemoriesQuery({ apiKeyHash, status, q, limit, offset });
+    async function listMemories({
+        apiKeyHash,
+        status,
+        category,
+        triggerSource,
+        indexStatus,
+        q,
+        limit = 50,
+        offset = 0
+    } = {}) {
+        const { sql, params } = buildListMemoriesQuery({
+            apiKeyHash,
+            status,
+            category,
+            triggerSource,
+            indexStatus,
+            q,
+            limit,
+            offset
+        });
         const [rows] = await pool.execute(sql, params);
         return rows.map(normalizeMemory);
     }

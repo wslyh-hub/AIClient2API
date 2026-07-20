@@ -1,4 +1,5 @@
 import {
+    buildListMemoriesQuery,
     createContentHash,
     createMySqlMemoryStore,
     migrateContentHashes
@@ -69,6 +70,24 @@ describe('memory content fingerprints', () => {
         expect(createContentHash('我长期使用 Debian。')).toBe(expected);
         expect(createContentHash('  我长期使用   DEBIAN!!  ')).toBe(expected);
         expect(createContentHash('我长期使用 debian，；')).toBe(expected);
+    });
+});
+
+describe('memory management filters', () => {
+    test('filters decision metadata with bound JSON values', () => {
+        const query = buildListMemoriesQuery({
+            status: 'active',
+            category: 'habit',
+            triggerSource: 'semantic',
+            indexStatus: 'pending',
+            limit: 25,
+            offset: 0
+        });
+
+        expect(query.sql).toContain("JSON_UNQUOTE(JSON_EXTRACT(metadata_json, '$.semanticCategory')) = ?");
+        expect(query.sql).toContain("JSON_UNQUOTE(JSON_EXTRACT(metadata_json, '$.triggerSource')) = ?");
+        expect(query.sql).toContain("JSON_UNQUOTE(JSON_EXTRACT(metadata_json, '$.indexStatus')) = ?");
+        expect(query.params).toEqual(['active', 'habit', 'semantic', 'pending']);
     });
 });
 
