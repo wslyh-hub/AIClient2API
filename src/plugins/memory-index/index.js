@@ -13,19 +13,87 @@ function readBool(value, defaultValue = false) {
     return ['1', 'true', 'yes', 'on'].includes(String(value).toLowerCase());
 }
 
-function resolveConfig(config = {}, env = process.env) {
+function configValue(config, env, key) {
+    return config[key] ?? env[key];
+}
+
+function readNumber(value, defaultValue, min, max, integer = false) {
+    if (value === undefined || value === null || value === '') return defaultValue;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed)) return defaultValue;
+    const bounded = Math.min(Math.max(parsed, min), max);
+    return integer ? Math.round(bounded) : bounded;
+}
+
+function readAnchors(value, key, configLogger) {
+    if (value === undefined || value === null || value === '') return undefined;
+    try {
+        const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('expected an object');
+        const entries = Object.entries(parsed);
+        if (entries.length === 0 || entries.some(([, anchors]) => (
+            !Array.isArray(anchors)
+            || anchors.length === 0
+            || anchors.some(anchor => typeof anchor !== 'string' || !anchor.trim())
+        ))) {
+            throw new Error('expected non-empty string arrays');
+        }
+        return Object.fromEntries(entries.map(([category, anchors]) => [
+            category,
+            anchors.map(anchor => anchor.trim())
+        ]));
+    } catch (error) {
+        configLogger.warn?.(`[Memory Index] Ignoring invalid ${key}: ${error.message}`);
+        return undefined;
+    }
+}
+
+function resolveConfig(config = {}, env = process.env, configLogger = logger) {
+    const requestedMode = String(configValue(config, env, 'MEMORY_INDEX_TRIGGER_MODE') || 'hybrid').toLowerCase();
+    if (requestedMode !== 'hybrid') {
+        configLogger.warn?.(`[Memory Index] Unsupported MEMORY_INDEX_TRIGGER_MODE "${requestedMode}", using hybrid`);
+    }
+
     return {
-        enabled: readBool(config.MEMORY_INDEX_ENABLED ?? env.MEMORY_INDEX_ENABLED, false),
-        mysqlUrl: config.MEMORY_INDEX_MYSQL_URL || env.MEMORY_INDEX_MYSQL_URL,
-        redisUrl: config.MEMORY_INDEX_REDIS_URL || env.MEMORY_INDEX_REDIS_URL,
-        embeddingBaseUrl: config.MEMORY_INDEX_EMBEDDING_BASE_URL || env.MEMORY_INDEX_EMBEDDING_BASE_URL,
-        embeddingApiKey: config.MEMORY_INDEX_EMBEDDING_API_KEY || env.MEMORY_INDEX_EMBEDDING_API_KEY,
-        embeddingModel: config.MEMORY_INDEX_EMBEDDING_MODEL || env.MEMORY_INDEX_EMBEDDING_MODEL || 'text-embedding-3-small',
-        embeddingDim: Number(config.MEMORY_INDEX_EMBEDDING_DIM || env.MEMORY_INDEX_EMBEDDING_DIM || 1536),
-        topK: Number(config.MEMORY_INDEX_TOP_K || env.MEMORY_INDEX_TOP_K || 5),
-        minScore: Number(config.MEMORY_INDEX_MIN_SCORE || env.MEMORY_INDEX_MIN_SCORE || 0.72),
-        maxInjectChars: Number(config.MEMORY_INDEX_MAX_INJECT_CHARS || env.MEMORY_INDEX_MAX_INJECT_CHARS || 1200),
-        hashSalt: config.MEMORY_INDEX_HASH_SALT || env.MEMORY_INDEX_HASH_SALT || ''
+        enabled: readBool(configValue(config, env, 'MEMORY_INDEX_ENABLED'), false),
+        mysqlUrl: configValue(config, env, 'MEMORY_INDEX_MYSQL_URL'),
+        redisUrl: configValue(config, env, 'MEMORY_INDEX_REDIS_URL'),
+        embeddingBaseUrl: configValue(config, env, 'MEMORY_INDEX_EMBEDDING_BASE_URL'),
+        embeddingApiKey: configValue(config, env, 'MEMORY_INDEX_EMBEDDING_API_KEY'),
+        embeddingModel: configValue(config, env, 'MEMORY_INDEX_EMBEDDING_MODEL') || 'text-embedding-3-small',
+        embeddingDim: readNumber(configValue(config, env, 'MEMORY_INDEX_EMBEDDING_DIM'), 1536, 1, 65536, true),
+        topK: readNumber(configValue(config, env, 'MEMORY_INDEX_TOP_K'), 5, 1, 100, true),
+        minScore: readNumber(configValue(config, env, 'MEMORY_INDEX_MIN_SCORE'), 0.72, 0, 1),
+        maxInjectChars: readNumber(configValue(config, env, 'MEMORY_INDEX_MAX_INJECT_CHARS'), 1200, 100, 20000, true),
+        hashSalt: configValue(config, env, 'MEMORY_INDEX_HASH_SALT') || '',
+        triggerMode: 'hybrid',
+        triggerMinScore: readNumber(configValue(config, env, 'MEMORY_INDEX_TRIGGER_MIN_SCORE'), 0.72, 0, 1),
+        triggerSemanticMinScore: readNumber(configValue(config, env, 'MEMORY_INDEX_TRIGGER_SEMANTIC_MIN_SCORE'), 0.70, 0, 1),
+        triggerMinMargin: readNumber(configValue(config, env, 'MEMORY_INDEX_TRIGGER_MIN_MARGIN'), 0.045, 0, 1),
+        triggerSemanticWeight: readNumber(configValue(config, env, 'MEMORY_INDEX_TRIGGER_SEMANTIC_WEIGHT'), 0.80, 0, 1),
+        triggerRegexWeight: readNumber(configValue(config, env, 'MEMORY_INDEX_TRIGGER_REGEX_WEIGHT'), 0.12, 0, 1),
+        triggerDurabilityWeight: readNumber(configValue(config, env, 'MEMORY_INDEX_TRIGGER_DURABILITY_WEIGHT'), 0.08, 0, 1),
+        triggerMaxSentences: readNumber(configValue(config, env, 'MEMORY_INDEX_TRIGGER_MAX_SENTENCES'), 12, 1, 50, true),
+        triggerMaxCandidateChars: readNumber(configValue(config, env, 'MEMORY_INDEX_TRIGGER_MAX_CANDIDATE_CHARS'), 500, 50, 4000, true),
+        triggerStoreDecisionMetadata: readBool(configValue(config, env, 'MEMORY_INDEX_TRIGGER_STORE_DECISION_METADATA'), true),
+        positiveAnchors: readAnchors(
+            configValue(config, env, 'MEMORY_INDEX_TRIGGER_POSITIVE_ANCHORS_JSON'),
+            'MEMORY_INDEX_TRIGGER_POSITIVE_ANCHORS_JSON',
+            configLogger
+        ),
+        negativeAnchors: readAnchors(
+            configValue(config, env, 'MEMORY_INDEX_TRIGGER_NEGATIVE_ANCHORS_JSON'),
+            'MEMORY_INDEX_TRIGGER_NEGATIVE_ANCHORS_JSON',
+            configLogger
+        ),
+        dedupExactEnabled: readBool(configValue(config, env, 'MEMORY_INDEX_DEDUP_EXACT_ENABLED'), true),
+        dedupSemanticScore: readNumber(configValue(config, env, 'MEMORY_INDEX_DEDUP_SEMANTIC_SCORE'), 0.96, 0, 1),
+        revisionEnabled: readBool(configValue(config, env, 'MEMORY_INDEX_REVISION_ENABLED'), true),
+        revisionMatchScore: readNumber(configValue(config, env, 'MEMORY_INDEX_REVISION_MATCH_SCORE'), 0.86, 0, 1),
+        embeddingTimeoutMs: readNumber(configValue(config, env, 'MEMORY_INDEX_EMBEDDING_TIMEOUT_MS'), 8000, 1000, 60000, true),
+        embeddingFailureThreshold: readNumber(configValue(config, env, 'MEMORY_INDEX_EMBEDDING_FAILURE_THRESHOLD'), 3, 1, 20, true),
+        embeddingCooldownMs: readNumber(configValue(config, env, 'MEMORY_INDEX_EMBEDDING_COOLDOWN_MS'), 60000, 1000, 3600000, true),
+        migrationBatchSize: readNumber(configValue(config, env, 'MEMORY_INDEX_MIGRATION_BATCH_SIZE'), 500, 10, 5000, true)
     };
 }
 
