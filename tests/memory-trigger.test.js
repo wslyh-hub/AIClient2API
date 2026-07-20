@@ -44,6 +44,20 @@ describe('memory trigger candidate preparation', () => {
             maxSentences: 1
         })).toEqual(['五字内容啊']);
     });
+
+    test('preserves terminal question marks until hard rejection runs', () => {
+        const classifier = createMemoryTriggerClassifier({
+            anchorIndex: { available: false }
+        });
+
+        expect(classifier.prepare('我喜欢什么编程语言？')).toEqual([
+            expect.objectContaining({
+                sourceText: '我喜欢什么编程语言？',
+                content: '我喜欢什么编程语言',
+                hardRejection: 'question_not_statement'
+            })
+        ]);
+    });
 });
 
 describe('memory trigger rule evidence', () => {

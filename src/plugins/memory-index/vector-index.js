@@ -92,6 +92,18 @@ export async function createRedisVectorIndex(config) {
         await redis.del(`${keyPrefix}${id}`);
     }
 
+    async function reset() {
+        try {
+            await redis.call('FT.DROPINDEX', indexName, 'DD');
+        } catch (error) {
+            const message = String(error?.message || '');
+            if (!message.includes('Unknown Index name') && !message.includes('no such index')) {
+                throw error;
+            }
+        }
+        await init();
+    }
+
     async function search({ apiKeyHash, embedding, topK = 5, minScore = 0.72 }) {
         const query = `(@api_key_hash:{${apiKeyHash}} @status:{active})=>[KNN ${Number(topK)} @embedding $vec AS score]`;
         const raw = await redis.callBuffer(
@@ -133,6 +145,7 @@ export async function createRedisVectorIndex(config) {
         init,
         upsertMemory,
         removeMemory,
+        reset,
         search,
         close
     };

@@ -1,5 +1,6 @@
 import {
     createMemoryEvaluator,
+    reindexActiveMemories,
     resolveConfig
 } from '../src/plugins/memory-index/index.js';
 
@@ -129,5 +130,28 @@ describe('memory-index admin trigger evaluation', () => {
             candidates: []
         });
         expect(embedMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('memory-index reindexing', () => {
+    test('resets Redis before rebuilding only active MySQL memories', async () => {
+        const calls = [];
+        const store = {
+            listActiveMemoriesForReindex: jest.fn(async ({ offset }) => offset === 0
+                ? [{ id: 7, apiKeyHash: 'hash', content: '长期使用 Debian', status: 'active' }]
+                : [])
+        };
+        const vectorIndex = {
+            reset: jest.fn(async () => calls.push('redis:reset')),
+            upsertMemory: jest.fn(async memory => calls.push(`redis:upsert:${memory.id}`))
+        };
+        const embedder = {
+            embed: jest.fn(async () => [1, 0, 0])
+        };
+
+        await expect(reindexActiveMemories({ store, vectorIndex, embedder, limit: 1 })).resolves.toEqual({
+            indexed: 1
+        });
+        expect(calls).toEqual(['redis:reset', 'redis:upsert:7']);
     });
 });

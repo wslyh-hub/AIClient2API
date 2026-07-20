@@ -149,6 +149,28 @@ export function createMemoryEvaluator({ classifier, embedder }) {
     };
 }
 
+export async function reindexActiveMemories({ store, vectorIndex, embedder, limit = 1000 }) {
+    await vectorIndex.reset();
+    let offset = 0;
+    let indexed = 0;
+    while (true) {
+        const memories = await store.listActiveMemoriesForReindex({ limit, offset });
+        if (memories.length === 0) break;
+        for (const memory of memories) {
+            const embedding = await embedder.embed(memory.content);
+            await vectorIndex.upsertMemory({
+                ...memory,
+                embedding,
+                apiKeyHash: memory.apiKeyHash
+            });
+            indexed += 1;
+        }
+        offset += memories.length;
+        if (memories.length < limit) break;
+    }
+    return { indexed };
+}
+
 async function buildRuntime(config) {
     const store = await createMySqlMemoryStore(config);
     const vectorIndex = await createRedisVectorIndex(config);
@@ -200,26 +222,12 @@ async function buildRuntime(config) {
                 await vectorIndex.removeMemory(id);
             },
             stats: store.stats,
-            reindex: async ({ limit = 1000 } = {}) => {
-                let offset = 0;
-                let indexed = 0;
-                while (true) {
-                    const memories = await store.listActiveMemoriesForReindex({ limit, offset });
-                    if (memories.length === 0) break;
-                    for (const memory of memories) {
-                        const embedding = await embedder.embed(memory.content);
-                        await vectorIndex.upsertMemory({
-                            ...memory,
-                            embedding,
-                            apiKeyHash: memory.apiKeyHash
-                        });
-                        indexed += 1;
-                    }
-                    offset += memories.length;
-                    if (memories.length < limit) break;
-                }
-                return { indexed };
-            }
+            reindex: ({ limit = 1000 } = {}) => reindexActiveMemories({
+                store,
+                vectorIndex,
+                embedder,
+                limit
+            })
         },
         async close() {
             await Promise.allSettled([

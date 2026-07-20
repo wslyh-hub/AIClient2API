@@ -106,12 +106,17 @@ export async function persistMemoryDecision({
     const enabledThresholds = [dedupSemanticScore];
     if (revisionIntent) enabledThresholds.push(revisionMatchScore);
     const searchRelated = vectorIndex.searchRelated || vectorIndex.search;
-    const related = await searchRelated.call(vectorIndex, {
-        apiKeyHash,
-        embedding,
-        topK: 3,
-        minScore: Math.min(...enabledThresholds)
-    });
+    let related = [];
+    try {
+        related = await searchRelated.call(vectorIndex, {
+            apiKeyHash,
+            embedding,
+            topK: 3,
+            minScore: Math.min(...enabledThresholds)
+        });
+    } catch {
+        related = [];
+    }
     const bestRelated = bestRelatedMemory(related);
 
     if (!revisionIntent && bestRelated && Number(bestRelated.score) >= dedupSemanticScore) {
@@ -180,7 +185,28 @@ export async function persistMemoryDecision({
             ...(supersededMemory.metadata || {}),
             supersededByMemoryId: memory.id
         });
-        await vectorIndex.removeMemory(supersededMemory.id);
+        let cleanupPending = false;
+        try {
+            await vectorIndex.removeMemory(supersededMemory.id);
+        } catch (error) {
+            cleanupPending = true;
+            await store.markIndexPending(supersededMemory.id, {
+                indexStatus: 'pending',
+                pendingOperation: 'remove',
+                supersededByMemoryId: memory.id
+            });
+            await store.recordEvent(eventBase({
+                memoryId: supersededMemory.id,
+                apiKeyHash,
+                eventType: 'memory_index_cleanup_pending',
+                requestId,
+                metadata: {
+                    pendingOperation: 'remove',
+                    errorName: error?.name || 'Error',
+                    errorCode: error?.code || null
+                }
+            }));
+        }
         await store.updateMemory(memory.id, { metadata });
         await store.recordEvent(eventBase({
             memoryId: memory.id,
@@ -195,7 +221,8 @@ export async function persistMemoryDecision({
         return {
             outcome: 'superseded',
             memoryId: memory.id,
-            supersededMemoryId: supersededMemory.id
+            supersededMemoryId: supersededMemory.id,
+            ...(cleanupPending ? { cleanupPending: true } : {})
         };
     }
 

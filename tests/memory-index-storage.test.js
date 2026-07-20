@@ -268,6 +268,41 @@ describe('memory store fingerprint contract', () => {
         ]);
     });
 
+    test('recomputes content_hash when management edits memory content', async () => {
+        const schemaPool = createSchemaAwarePool({
+            hasContentHash: true,
+            hasContentHashIndex: true
+        });
+        const calls = schemaPool.calls;
+        const baseExecute = schemaPool.execute;
+        const editedContent = '我长期使用 PostgreSQL';
+        schemaPool.execute = async (sql, params = []) => {
+            const normalizedSql = String(sql).replace(/\s+/gu, ' ').trim();
+            if (normalizedSql.startsWith('UPDATE memory_entries SET content = ?')) {
+                calls.push({ sql: normalizedSql, params });
+                return [{ affectedRows: 1 }];
+            }
+            if (normalizedSql.startsWith('SELECT * FROM memory_entries WHERE id = ?')) {
+                calls.push({ sql: normalizedSql, params });
+                return [[makeMemoryRow({
+                    content: editedContent,
+                    content_hash: createContentHash(editedContent)
+                })]];
+            }
+            return baseExecute(sql, params);
+        };
+        const store = await createMySqlMemoryStore(
+            { mysqlUrl: 'mysql://unused' },
+            { pool: schemaPool }
+        );
+
+        await store.updateMemory(7, { content: editedContent });
+
+        const updateCall = calls.find(call => call.sql.startsWith('UPDATE memory_entries SET content = ?'));
+        expect(updateCall.sql).toContain('content_hash = ?');
+        expect(updateCall.params).toEqual([editedContent, createContentHash(editedContent), 7]);
+    });
+
     test('inlines bounded reindex pagination for MySQL 8.4 prepared statements', async () => {
         const schemaPool = createSchemaAwarePool({
             hasContentHash: true,

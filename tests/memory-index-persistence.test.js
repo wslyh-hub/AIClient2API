@@ -95,6 +95,23 @@ describe('memory persistence deduplication', () => {
         }));
     });
 
+    test('continues with MySQL persistence when Redis deduplication search fails', async () => {
+        const dependencies = createDependencies({
+            vectorIndex: {
+                searchRelated: jest.fn(async () => {
+                    throw new Error('redis search unavailable');
+                })
+            }
+        });
+
+        await expect(persistMemoryDecision(persistArgs(dependencies))).resolves.toEqual({
+            outcome: 'created',
+            memoryId: 22
+        });
+        expect(dependencies.store.insertMemory).toHaveBeenCalledTimes(1);
+        expect(dependencies.vectorIndex.upsertMemory).toHaveBeenCalledTimes(1);
+    });
+
     test('uses the storage fingerprint algorithm for Unicode punctuation', async () => {
         const dependencies = createDependencies();
         const content = '我长期使用 Debian）';
@@ -305,6 +322,35 @@ describe('memory persistence revisions', () => {
         expect(result).toEqual({ outcome: 'created', memoryId: 22 });
         expect(dependencies.store.setMemoryStatus).not.toHaveBeenCalled();
         expect(dependencies.vectorIndex.removeMemory).not.toHaveBeenCalled();
+    });
+
+    test('marks stale Redis cleanup pending when removing a superseded memory fails', async () => {
+        const dependencies = createDependencies({
+            vectorIndex: {
+                searchRelated: jest.fn(async () => [
+                    { id: 18, content: '后端长期使用 Python', score: 0.89 }
+                ]),
+                removeMemory: jest.fn(async () => {
+                    throw new Error('redis remove unavailable');
+                })
+            }
+        });
+
+        await expect(persistMemoryDecision(persistArgs(dependencies, {
+            decision: acceptedDecision({
+                content: '以后后端改为使用 Go',
+                revisionIntent: true
+            })
+        }))).resolves.toEqual({
+            outcome: 'superseded',
+            memoryId: 22,
+            supersededMemoryId: 18,
+            cleanupPending: true
+        });
+        expect(dependencies.store.markIndexPending).toHaveBeenCalledWith(18, expect.objectContaining({
+            indexStatus: 'pending',
+            pendingOperation: 'remove'
+        }));
     });
 });
 

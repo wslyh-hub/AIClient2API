@@ -87,10 +87,10 @@ function splitCandidateEntries(text, options = {}) {
     const minChars = Math.max(1, Math.floor(numericOption(options.minCandidateChars, 4, 1)));
     const maxChars = Math.max(minChars, Math.floor(numericOption(options.maxCandidateChars, 500, minChars)));
 
-    return String(text || '')
-        .split(/[。！？!?；;\r\n]+/u)
+    return (String(text || '').match(/[^。！？!?；;\r\n]+[。！？!?；;]?/gu) || [])
         .map(source => {
-            const sourceText = cleanEdges(source);
+            const rawSource = String(source).trim();
+            const sourceText = /[？?]\s*$/u.test(rawSource) ? rawSource : cleanEdges(rawSource);
             return {
                 sourceText,
                 content: normalizeMemorySentence(sourceText)

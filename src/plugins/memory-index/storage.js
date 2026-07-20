@@ -299,6 +299,8 @@ export async function createMySqlMemoryStore(config, dependencies = {}) {
         if (patch.content !== undefined) {
             fields.push('content = ?');
             params.push(patch.content);
+            fields.push('content_hash = ?');
+            params.push(createContentHash(patch.content));
         }
         if (patch.status !== undefined) {
             fields.push('status = ?');
