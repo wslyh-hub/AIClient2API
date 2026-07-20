@@ -113,6 +113,9 @@ export async function handleMemoryIndexRoutes(method, path, req, res) {
             const memories = await service.admin.listMemories({
                 apiKeyHash: url.searchParams.get('apiKeyHash') || undefined,
                 status: url.searchParams.get('status') || undefined,
+                category: url.searchParams.get('category') || undefined,
+                triggerSource: url.searchParams.get('triggerSource') || undefined,
+                indexStatus: url.searchParams.get('indexStatus') || undefined,
                 q: url.searchParams.get('q') || undefined,
                 limit: Number(url.searchParams.get('limit')) || 50,
                 offset: Number(url.searchParams.get('offset')) || 0

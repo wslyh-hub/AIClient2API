@@ -272,6 +272,37 @@ describe('memory-index plugin routes', () => {
         setMemoryServiceGetter(() => null);
         setAdminTokenChecker(null);
     });
+
+    test('passes decision metadata filters to the memory list service', async () => {
+        const listCalls = [];
+        setAdminTokenChecker(async () => true);
+        setMemoryServiceGetter(() => ({
+            admin: {
+                listMemories: async filters => {
+                    listCalls.push(filters);
+                    return [];
+                }
+            }
+        }));
+        const req = {
+            url: '/api/memory-index/memories?status=active&category=habit&triggerSource=semantic&indexStatus=pending',
+            headers: { host: 'localhost', authorization: 'Bearer admin-token' }
+        };
+        const res = makeResponse();
+
+        await handleMemoryIndexRoutes('GET', '/api/memory-index/memories', req, res);
+
+        expect(listCalls).toEqual([expect.objectContaining({
+            status: 'active',
+            category: 'habit',
+            triggerSource: 'semantic',
+            indexStatus: 'pending'
+        })]);
+        expect(res.statusCode).toBe(200);
+
+        setMemoryServiceGetter(() => null);
+        setAdminTokenChecker(null);
+    });
 });
 
 describe('memory-index MySQL storage', () => {
