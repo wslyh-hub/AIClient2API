@@ -105,7 +105,8 @@ export async function persistMemoryDecision({
 
     const enabledThresholds = [dedupSemanticScore];
     if (revisionIntent) enabledThresholds.push(revisionMatchScore);
-    const related = await vectorIndex.searchRelated({
+    const searchRelated = vectorIndex.searchRelated || vectorIndex.search;
+    const related = await searchRelated.call(vectorIndex, {
         apiKeyHash,
         embedding,
         topK: 3,

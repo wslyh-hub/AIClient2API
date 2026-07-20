@@ -79,6 +79,22 @@ function persistArgs(dependencies, overrides = {}) {
 }
 
 describe('memory persistence deduplication', () => {
+    test('falls back to the existing vector search method', async () => {
+        const dependencies = createDependencies();
+        const search = jest.fn(async () => []);
+        delete dependencies.vectorIndex.searchRelated;
+        dependencies.vectorIndex.search = search;
+
+        await expect(persistMemoryDecision(persistArgs(dependencies))).resolves.toEqual({
+            outcome: 'created',
+            memoryId: 22
+        });
+        expect(search).toHaveBeenCalledWith(expect.objectContaining({
+            apiKeyHash: API_KEY_HASH,
+            minScore: 0.96
+        }));
+    });
+
     test('uses the storage fingerprint algorithm for Unicode punctuation', async () => {
         const dependencies = createDependencies();
         const content = '我长期使用 Debian）';

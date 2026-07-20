@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { persistMemoryDecision } from './memory-persistence.js';
 
 const DEFAULT_TRIGGERS = [
     '记住',
@@ -240,8 +241,17 @@ export function injectMemoryContext(requestBody, fromProvider, memoryText) {
     return false;
 }
 
-export function createMemoryIndexService({ config, embedder, store, vectorIndex, logger = console }) {
+export function createMemoryIndexService({
+    config,
+    embedder,
+    store,
+    vectorIndex,
+    classifier,
+    persistDecision = persistMemoryDecision,
+    logger = console
+}) {
     const serviceConfig = {
+        ...config,
         enabled: config?.enabled !== false,
         hashSalt: config?.hashSalt || '',
         topK: Number(config?.topK) > 0 ? Number(config.topK) : 5,
@@ -258,50 +268,45 @@ export function createMemoryIndexService({ config, embedder, store, vectorIndex,
         if (!apiKey) return { injected: false, created: 0, recalled: 0 };
 
         const apiKeyHash = hashApiKey(apiKey, serviceConfig.hashSalt);
-        const requestText = extractRequestText(requestBody);
+        const requestText = extractLatestUserText(requestBody);
         if (!requestText) return { injected: false, created: 0, recalled: 0 };
 
-        const candidates = extractMemoryCandidates(requestText);
-        let created = 0;
+        let prepared = [];
+        try {
+            prepared = classifier?.prepare?.(requestText) || [];
+        } catch (error) {
+            logger.warn?.(`[Memory Index] Failed to prepare candidates for ${requestId || 'unknown'}: ${error.message}`);
+        }
+        const eligible = prepared.filter(candidate => !candidate.hardRejection);
 
-        for (const candidate of candidates) {
-            try {
-                const embedding = await embedder.embed(candidate.content);
-                const memory = await store.insertMemory({
-                    apiKeyHash,
-                    content: candidate.content,
-                    sourceText: candidate.sourceText,
-                    trigger: candidate.trigger,
-                    embedding,
-                    embeddingModel: serviceConfig.embeddingModel,
-                    embeddingDim: serviceConfig.embeddingDim,
-                    metadata: { requestId }
-                });
-                await vectorIndex.upsertMemory(memory);
-                await store.recordEvent({
-                    memoryId: memory.id,
-                    apiKeyHash,
-                    eventType: 'memory_created',
-                    requestId,
-                    metadata: { trigger: candidate.trigger }
-                });
-                created += 1;
-            } catch (error) {
-                logger.warn?.(`[Memory Index] Failed to store memory: ${error.message}`);
-            }
+        let vectors;
+        try {
+            vectors = await embedder.embedMany([
+                requestText,
+                ...eligible.map(candidate => candidate.content)
+            ]);
+        } catch (error) {
+            logger.warn?.(`[Memory Index] Embedding unavailable for ${requestId || 'unknown'} (${apiKeyHash.slice(0, 8)}): ${error.message}`);
+            return {
+                injected: false,
+                created: 0,
+                recalled: 0,
+                accepted: 0,
+                rejected: prepared.length,
+                degraded: 'embedding_unavailable'
+            };
         }
 
         let memories = [];
         try {
-            const queryEmbedding = await embedder.embed(requestText);
             memories = await vectorIndex.search({
                 apiKeyHash,
-                embedding: queryEmbedding,
+                embedding: vectors[0],
                 topK: serviceConfig.topK,
                 minScore: serviceConfig.minScore
             });
         } catch (error) {
-            logger.warn?.(`[Memory Index] Failed to recall memories: ${error.message}`);
+            logger.warn?.(`[Memory Index] Failed to recall memories for ${requestId || 'unknown'} (${apiKeyHash.slice(0, 8)}): ${error.message}`);
         }
 
         const memoryText = formatMemoryContext(memories, serviceConfig.maxInjectChars);
@@ -321,7 +326,39 @@ export function createMemoryIndexService({ config, embedder, store, vectorIndex,
             }
         }
 
-        return { injected, created, recalled: memories.length };
+        const decisions = eligible.map((candidate, index) => ({
+            candidate,
+            embedding: vectors[index + 1],
+            decision: classifier.classify(candidate, vectors[index + 1])
+        }));
+        const accepted = decisions.filter(item => item.decision.accepted);
+        let created = 0;
+
+        for (const item of accepted) {
+            try {
+                const result = await persistDecision({
+                    apiKeyHash,
+                    decision: item.decision,
+                    embedding: item.embedding,
+                    requestId,
+                    config: serviceConfig,
+                    store,
+                    vectorIndex,
+                    sourceText: item.candidate.sourceText
+                });
+                if (result?.outcome && result.outcome !== 'duplicate') created += 1;
+            } catch (error) {
+                logger.warn?.(`[Memory Index] Failed to store memory for ${requestId || 'unknown'} (${apiKeyHash.slice(0, 8)}): ${error.message}`);
+            }
+        }
+
+        return {
+            injected,
+            created,
+            recalled: memories.length,
+            accepted: accepted.length,
+            rejected: prepared.length - accepted.length
+        };
     }
 
     return {

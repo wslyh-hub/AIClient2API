@@ -105,9 +105,37 @@ describe('memory-index plugin utilities', () => {
                 embeddingDim: 3
             },
             embedder: {
-                embed: async text => text.includes('简洁') ? [0.1, 0.2, 0.3] : [0.4, 0.5, 0.6]
+                embedMany: async texts => texts.map(text => (
+                    text.includes('简洁') ? [0.1, 0.2, 0.3] : [0.4, 0.5, 0.6]
+                ))
+            },
+            classifier: {
+                prepare: text => extractMemoryCandidates(text).map(candidate => ({
+                    ...candidate,
+                    sourceText: candidate.sourceText,
+                    hardRejection: null
+                })),
+                classify: candidate => ({
+                    accepted: true,
+                    content: candidate.content,
+                    sourceText: candidate.sourceText,
+                    category: 'preference',
+                    triggerSource: 'hybrid',
+                    revisionIntent: false,
+                    matchedRegex: candidate.trigger,
+                    reason: 'accepted',
+                    scores: {
+                        positive: 0.9,
+                        negative: 0.2,
+                        margin: 0.7,
+                        regex: 1,
+                        durability: 1,
+                        final: 0.92
+                    }
+                })
             },
             store: {
+                findActiveByContentHash: async () => null,
                 insertMemory: async memory => {
                     inserted.push(memory);
                     return { id: 7, ...memory };
@@ -120,6 +148,7 @@ describe('memory-index plugin utilities', () => {
                 }
             },
             vectorIndex: {
+                searchRelated: async () => [],
                 upsertMemory: async memory => {
                     upserts.push(memory);
                 },
@@ -155,6 +184,127 @@ describe('memory-index plugin utilities', () => {
         expect(requestBody.messages[0].role).toBe('system');
         expect(requestBody.messages[0].content).toContain('用户喜欢简洁回答');
         expect(events.some(event => event.eventType === 'memory_created')).toBe(true);
+    });
+
+    test('hybrid service embeds once, recalls before persistence, and scans only the latest user text', async () => {
+        const order = [];
+        const embeddedInputs = [];
+        const persisted = [];
+        const service = createMemoryIndexService({
+            config: {
+                enabled: true,
+                hashSalt: 'test-salt',
+                topK: 3,
+                minScore: 0.5,
+                maxInjectChars: 500
+            },
+            embedder: {
+                embedMany: async inputs => {
+                    embeddedInputs.push(inputs);
+                    return inputs.map((_, index) => [1, index, 0]);
+                }
+            },
+            classifier: {
+                prepare: text => [{
+                    content: text,
+                    sourceText: text,
+                    hardRejection: null
+                }],
+                classify: content => ({
+                    accepted: true,
+                    content,
+                    category: 'habit',
+                    triggerSource: 'semantic',
+                    revisionIntent: false,
+                    reason: 'accepted',
+                    scores: {
+                        positive: 0.9,
+                        negative: 0.2,
+                        margin: 0.7,
+                        regex: 0,
+                        durability: 0.6,
+                        final: 0.768
+                    }
+                })
+            },
+            persistDecision: async args => {
+                order.push('persist');
+                persisted.push(args);
+                return { outcome: 'created', memoryId: 10 };
+            },
+            store: {
+                recordEvent: async () => {},
+                touchMemories: async () => {}
+            },
+            vectorIndex: {
+                search: async () => {
+                    order.push('recall');
+                    return [{ id: 3, content: '用户长期使用中文', score: 0.88 }];
+                }
+            }
+        });
+        const requestBody = {
+            messages: [
+                { role: 'user', content: '旧的用户消息' },
+                { role: 'assistant', content: '旧的回复' },
+                { role: 'user', content: '处理故障时，我先查看后台日志' }
+            ]
+        };
+
+        const result = await service.processRequest({
+            req: { headers: { authorization: 'Bearer sk-user-secret' } },
+            requestBody,
+            fromProvider: 'openai',
+            requestId: 'req-hybrid'
+        });
+
+        expect(embeddedInputs).toEqual([[
+            '处理故障时，我先查看后台日志',
+            '处理故障时，我先查看后台日志'
+        ]]);
+        expect(order).toEqual(['recall', 'persist']);
+        expect(persisted[0].embedding).toEqual([1, 1, 0]);
+        expect(requestBody.messages[0].role).toBe('system');
+        expect(requestBody.messages[0].content).toContain('用户长期使用中文');
+        expect(result).toMatchObject({ created: 1, recalled: 1, injected: true });
+    });
+
+    test('hybrid service fails open without storage or recall when embedding is unavailable', async () => {
+        const storeMutation = jest.fn();
+        const vectorSearch = jest.fn();
+        const warnings = [];
+        const service = createMemoryIndexService({
+            config: { enabled: true, hashSalt: 'test-salt' },
+            embedder: {
+                embedMany: async () => {
+                    throw new Error('embedding offline');
+                }
+            },
+            classifier: {
+                prepare: text => [{ content: text, sourceText: text, hardRejection: null }],
+                classify: () => ({ accepted: true })
+            },
+            persistDecision: storeMutation,
+            store: { recordEvent: async () => {}, touchMemories: async () => {} },
+            vectorIndex: { search: vectorSearch },
+            logger: { warn: message => warnings.push(message) }
+        });
+
+        await expect(service.processRequest({
+            req: { headers: { authorization: 'Bearer sk-user-secret' } },
+            requestBody: { messages: [{ role: 'user', content: '我长期使用 Debian' }] },
+            fromProvider: 'openai',
+            requestId: 'req-offline'
+        })).resolves.toMatchObject({
+            injected: false,
+            created: 0,
+            recalled: 0,
+            degraded: 'embedding_unavailable'
+        });
+        expect(storeMutation).not.toHaveBeenCalled();
+        expect(vectorSearch).not.toHaveBeenCalled();
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).not.toContain('sk-user-secret');
     });
 });
 
