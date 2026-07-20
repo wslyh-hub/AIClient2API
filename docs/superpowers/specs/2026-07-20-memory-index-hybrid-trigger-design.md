@@ -341,6 +341,10 @@ The response reports sentence-level acceptance, normalized content, category, tr
 ```text
 accepted
 transient_content
+one_time_request
+weather_or_status
+hypothetical
+third_party
 question_not_statement
 negative_anchor_won
 positive_score_too_low
@@ -386,7 +390,7 @@ Must be rejected:
 
 | Input | Expected reason |
 |---|---|
-| `以后可能会下雨` | `negative_anchor_won` |
+| `以后可能会下雨` | `weather_or_status` |
 | `请记住我明天十点开会` | `transient_content` |
 | `这次先用英文回答` | `one_time_request` |
 | `假设我喜欢使用 Go` | `hypothetical` |
