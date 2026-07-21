@@ -102,38 +102,28 @@ describe('ApiKeyManager', () => {
     });
 });
 
-describe('legacy binding and request key extraction', () => {
-    test('accepts a legacy key only with a concrete valid provider and matching account', () => {
-        const config = {
-            REQUIRED_API_KEY: 'legacy-secret',
-            REQUIRED_API_KEY_BINDING: {
-                provider: 'gemini-cli-oauth',
-                accountUuid: 'gemini-account'
-            }
-        };
-        const policy = buildLegacyAccessPolicy(config, {
-            isProviderValid: provider => provider === 'gemini-cli-oauth',
-            accountBelongsToProvider: (provider, uuid) => provider === 'gemini-cli-oauth' && uuid === 'gemini-account'
-        });
-
-        expect(policy).toMatchObject({
+describe('system key policy and request key extraction', () => {
+    test('builds an unrestricted system policy without a provider binding', () => {
+        expect(buildLegacyAccessPolicy({ REQUIRED_API_KEY: 'system-secret' })).toEqual({
             keyId: 'legacy',
-            provider: 'gemini-cli-oauth',
-            accountUuid: 'gemini-account',
-            strictAccount: true
+            system: true,
+            unrestricted: true,
+            legacy: true
         });
     });
 
-    test.each([
-        [{ REQUIRED_API_KEY: 'key' }, 'missing binding'],
-        [{ REQUIRED_API_KEY: 'key', REQUIRED_API_KEY_BINDING: { provider: 'auto' } }, 'auto binding'],
-        [{ REQUIRED_API_KEY: 'key', REQUIRED_API_KEY_BINDING: { provider: 'unknown' } }, 'unknown provider'],
-        [{ REQUIRED_API_KEY: 'key', REQUIRED_API_KEY_BINDING: { provider: 'gemini-cli-oauth', accountUuid: 'wrong' } }, 'wrong account']
-    ])('rejects legacy key with %s', (config) => {
-        expect(buildLegacyAccessPolicy(config, {
-            isProviderValid: provider => provider === 'gemini-cli-oauth',
-            accountBelongsToProvider: (provider, uuid) => provider === 'gemini-cli-oauth' && uuid === 'right'
-        })).toBeNull();
+    test('ignores deprecated legacy binding restrictions for the system key', () => {
+        expect(buildLegacyAccessPolicy({
+            REQUIRED_API_KEY: 'system-secret',
+            REQUIRED_API_KEY_BINDING: { provider: 'unknown', accountUuid: 'wrong' }
+        }, {
+            isProviderValid: () => false,
+            accountBelongsToProvider: () => false
+        })).toMatchObject({ system: true, unrestricted: true });
+    });
+
+    test('does not build a system policy when REQUIRED_API_KEY is absent', () => {
+        expect(buildLegacyAccessPolicy({})).toBeNull();
     });
 
     test('extracts all supported client key transports', () => {

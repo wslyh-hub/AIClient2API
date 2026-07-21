@@ -471,6 +471,7 @@ export async function getApiServiceWithFallback(config, requestedModel = null, o
     let serviceConfig = config;
     let actualProviderType = config.MODEL_PROVIDER;
     let isFallback = false;
+    let isModelFallback = false;
     let selectedUuid = null;
     let actualModel = actualModelName;
     
@@ -505,6 +506,7 @@ export async function getApiServiceWithFallback(config, requestedModel = null, o
             
             actualProviderType = selectedType;
             isFallback = fallbackUsed;
+            isModelFallback = Boolean(fallbackModel);
             selectedUuid = selectedProviderConfig.uuid;
             actualModel = fallbackModel || actualModelName;
             
@@ -523,13 +525,19 @@ export async function getApiServiceWithFallback(config, requestedModel = null, o
     }
     
     const service = getServiceAdapter(serviceConfig);
-    assertAccessPolicySelection(config.ACCESS_POLICY, actualProviderType, selectedUuid || serviceConfig.uuid || null);
+    assertAccessPolicySelection(
+        config.ACCESS_POLICY,
+        actualProviderType,
+        selectedUuid || serviceConfig.uuid || null,
+        { isModelFallback }
+    );
     
     return {
         service,
         serviceConfig,
         actualProviderType,
         isFallback,
+        isModelFallback,
         uuid: selectedUuid,
         actualModel
     };

@@ -415,6 +415,45 @@
         }
         .form-group input::placeholder { color: var(--text-tertiary); }
 
+        .routing-modal { max-width: 760px; }
+        .routing-modal .modal-body { max-height: 72vh; overflow-y: auto; }
+        .binding-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
+        .binding-item {
+            border: 1px solid var(--border-color);
+            background: var(--bg-secondary);
+            border-radius: var(--radius-lg);
+            padding: 14px;
+        }
+        .binding-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+        .binding-order { color: var(--text-secondary); font-size: 12px; min-width: 22px; }
+        .binding-provider {
+            flex: 1;
+            min-width: 0;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-md);
+            padding: 9px 10px;
+        }
+        .binding-actions { display: flex; gap: 4px; }
+        .binding-actions button { width: 32px; height: 32px; padding: 0; }
+        .account-mode-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 13px; color: var(--text-primary); }
+        .account-mode-row input { width: auto; }
+        .account-select {
+            width: 100%;
+            min-height: 112px;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-md);
+            padding: 6px;
+        }
+        .account-select:disabled { opacity: 0.55; }
+        .binding-empty { color: var(--text-tertiary); font-size: 12px; padding: 8px 0; }
+        .routing-summary { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+        .routing-badge { font-size: 11px; padding: 3px 7px; border-radius: var(--radius-md); background: var(--primary-10); color: var(--primary-color); }
+        .routing-badge.warning { background: var(--warning-bg); color: var(--warning-text); }
+
         /* Key 显示 */
         .key-display {
             background: var(--bg-secondary);
@@ -758,8 +797,35 @@
                     <label>每日调用限额</label>
                     <input type="number" id="keyLimit" placeholder="500" min="1">
                 </div>
+                <div class="form-group">
+                    <label>Provider 与账号范围</label>
+                    <div id="createProviderBindings" class="binding-list"></div>
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="addProviderBinding('create')">
+                        <i class="fas fa-plus"></i> 添加 Provider
+                    </button>
+                </div>
                 <button class="btn btn-primary btn-block" onclick="createKey()">
                     <i class="fas fa-check"></i> 生成 Key
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 路由绑定模态框 -->
+    <div id="routingModal" class="modal-overlay">
+        <div class="modal routing-modal">
+            <div class="modal-header">
+                <h3><i class="fas fa-route"></i> Provider 与账号绑定</h3>
+                <button class="modal-close" onclick="closeModal('routingModal')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="routingKeyId">
+                <div id="editProviderBindings" class="binding-list"></div>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="addProviderBinding('edit')">
+                    <i class="fas fa-plus"></i> 添加 Provider
+                </button>
+                <button class="btn btn-primary btn-block" style="margin-top:16px" onclick="updateRouting()">
+                    <i class="fas fa-save"></i> 保存路由绑定
                 </button>
             </div>
         </div>
@@ -853,6 +919,9 @@
         let currentNewKey = '';
         let allKeys = [];
         let systemConfig = { defaultDailyLimit: 500 };
+        let providerCatalog = {};
+        let createBindings = [];
+        let editBindings = [];
         const API_BASE = '/api/potluck';
 
         function getToken() { return localStorage.getItem('authToken'); }
@@ -886,6 +955,149 @@
             const data = await response.json();
             if (response.status === 401) { window.location.href = '/login.html'; return null; }
             return data;
+        }
+
+        async function loadProviderCatalog() {
+            const result = await apiRequest('/api/providers');
+            providerCatalog = result?.providers || {};
+            return providerCatalog;
+        }
+
+        function getBindingState(mode) {
+            return mode === 'create' ? createBindings : editBindings;
+        }
+
+        function setBindingState(mode, bindings) {
+            if (mode === 'create') createBindings = bindings;
+            else editBindings = bindings;
+        }
+
+        function providerIds() {
+            return Object.keys(providerCatalog).filter(provider => Array.isArray(providerCatalog[provider]));
+        }
+
+        function accountLabel(account) {
+            const state = account.isDisabled ? '已禁用' : account.isHealthy === false ? '不健康' : '健康';
+            return `${account.customName || account.uuid || '未命名'} · ${account.uuid || '无 UUID'} · ${state}`;
+        }
+
+        function renderProviderBindings(mode) {
+            const bindings = getBindingState(mode);
+            const container = document.getElementById(mode === 'create' ? 'createProviderBindings' : 'editProviderBindings');
+            if (!container) return;
+            if (bindings.length === 0) {
+                container.innerHTML = '<div class="binding-empty">至少添加一个 Provider。</div>';
+                return;
+            }
+
+            const providers = providerIds();
+            container.innerHTML = bindings.map((binding, index) => {
+                const accounts = providerCatalog[binding.provider] || [];
+                const displayProviders = providers.includes(binding.provider)
+                    ? providers
+                    : [binding.provider, ...providers];
+                const providerOptions = displayProviders.map(provider =>
+                    `<option value="${escapeHtml(provider)}" ${provider === binding.provider ? 'selected' : ''}>${escapeHtml(provider)}${providers.includes(provider) ? '' : '（已失效）'}</option>`
+                ).join('');
+                const knownUuids = new Set(accounts.map(account => account.uuid).filter(Boolean));
+                const invalidAccountOptions = binding.accountUuids
+                    .filter(uuid => !knownUuids.has(uuid))
+                    .map(uuid => `<option value="${escapeHtml(uuid)}" selected>${escapeHtml(uuid)} · 已失效</option>`)
+                    .join('');
+                const accountOptions = invalidAccountOptions + accounts.map(account => {
+                    const selected = binding.accountUuids.includes(account.uuid) ? 'selected' : '';
+                    return `<option value="${escapeHtml(account.uuid || '')}" ${selected}>${escapeHtml(accountLabel(account))}</option>`;
+                }).join('');
+
+                return `<div class="binding-item">
+                    <div class="binding-header">
+                        <span class="binding-order">${index + 1}</span>
+                        <select class="binding-provider" onchange="updateBindingProvider('${mode}', ${index}, this.value)">${providerOptions}</select>
+                        <div class="binding-actions">
+                            <button type="button" class="btn btn-secondary" onclick="moveProviderBinding('${mode}', ${index}, -1)" title="上移" ${index === 0 ? 'disabled' : ''}><i class="fas fa-arrow-up"></i></button>
+                            <button type="button" class="btn btn-secondary" onclick="moveProviderBinding('${mode}', ${index}, 1)" title="下移" ${index === bindings.length - 1 ? 'disabled' : ''}><i class="fas fa-arrow-down"></i></button>
+                            <button type="button" class="btn btn-danger" onclick="removeProviderBinding('${mode}', ${index})" title="删除"><i class="fas fa-trash"></i></button>
+                        </div>
+                    </div>
+                    <label class="account-mode-row">
+                        <input type="checkbox" ${binding.accountMode === 'all' ? 'checked' : ''} onchange="toggleAllAccounts('${mode}', ${index}, this.checked)">
+                        全部账号
+                    </label>
+                    <select class="account-select" multiple ${binding.accountMode === 'all' ? 'disabled' : ''} onchange="updateAccountSelection('${mode}', ${index}, this)">
+                        ${accountOptions}
+                    </select>
+                </div>`;
+            }).join('');
+        }
+
+        function addProviderBinding(mode) {
+            const bindings = getBindingState(mode);
+            const used = new Set(bindings.map(binding => binding.provider));
+            const provider = providerIds().find(id => !used.has(id));
+            if (!provider) {
+                showToast('没有更多可添加的 Provider', 'error');
+                return;
+            }
+            bindings.push({ provider, accountMode: 'all', accountUuids: [] });
+            renderProviderBindings(mode);
+        }
+
+        function removeProviderBinding(mode, index) {
+            const bindings = getBindingState(mode);
+            bindings.splice(index, 1);
+            renderProviderBindings(mode);
+        }
+
+        function moveProviderBinding(mode, index, offset) {
+            const bindings = getBindingState(mode);
+            const nextIndex = index + offset;
+            if (nextIndex < 0 || nextIndex >= bindings.length) return;
+            [bindings[index], bindings[nextIndex]] = [bindings[nextIndex], bindings[index]];
+            renderProviderBindings(mode);
+        }
+
+        function updateBindingProvider(mode, index, provider) {
+            const bindings = getBindingState(mode);
+            bindings[index] = { provider, accountMode: 'all', accountUuids: [] };
+            renderProviderBindings(mode);
+        }
+
+        function toggleAllAccounts(mode, index, checked) {
+            const binding = getBindingState(mode)[index];
+            binding.accountMode = checked ? 'all' : 'selected';
+            binding.accountUuids = [];
+            renderProviderBindings(mode);
+        }
+
+        function updateAccountSelection(mode, index, select) {
+            const binding = getBindingState(mode)[index];
+            binding.accountMode = 'selected';
+            binding.accountUuids = [...select.selectedOptions].map(option => option.value).filter(Boolean);
+        }
+
+        function collectProviderBindings(mode) {
+            const bindings = getBindingState(mode).map(binding => ({
+                provider: binding.provider,
+                accountMode: binding.accountMode,
+                accountUuids: binding.accountMode === 'selected' ? [...binding.accountUuids] : []
+            }));
+            if (bindings.length === 0) throw new Error('至少需要一个 Provider');
+            const providers = new Set();
+            for (const binding of bindings) {
+                if (providers.has(binding.provider)) throw new Error(`Provider 重复：${binding.provider}`);
+                providers.add(binding.provider);
+                if (binding.accountMode === 'selected' && binding.accountUuids.length === 0) {
+                    throw new Error(`${binding.provider} 至少选择一个账号，或启用“全部账号”`);
+                }
+            }
+            return bindings;
+        }
+
+        async function openCreateModal() {
+            if (providerIds().length === 0) await loadProviderCatalog();
+            createBindings = [];
+            addProviderBinding('create');
+            openModal('createModal');
         }
 
         async function loadData() {
@@ -1101,7 +1313,18 @@
             const sortValue = document.getElementById('sortSelect').value;
             let filtered = allKeys;
             if (searchTerm) {
-                filtered = allKeys.filter(k => k.name.toLowerCase().includes(searchTerm) || k.id.toLowerCase().includes(searchTerm));
+                filtered = allKeys.filter(key => {
+                    const routingText = (key.providerBindings || []).flatMap(binding => [
+                        binding.provider,
+                        ...(binding.accountUuids || []),
+                        ...(providerCatalog[binding.provider] || [])
+                            .filter(account => binding.accountMode === 'all' || binding.accountUuids?.includes(account.uuid))
+                            .map(account => account.customName || '')
+                    ]).join(' ').toLowerCase();
+                    return key.name.toLowerCase().includes(searchTerm) ||
+                        key.id.toLowerCase().includes(searchTerm) ||
+                        routingText.includes(searchTerm);
+                });
             }
             const [field, order] = sortValue.split('-');
             filtered.sort((a, b) => {
@@ -1141,7 +1364,7 @@
         function renderKeys(keys) {
             const container = document.getElementById('keysList');
             if (allKeys.length === 0) {
-                container.innerHTML = '<div class="empty-state"><div class="icon"><i class="fas fa-inbox"></i></div><p>还没有任何 API Key</p><button class="btn btn-primary btn-lg" onclick="openModal(\'createModal\')"><i class="fas fa-plus"></i> 生成第一个 Key</button></div>';
+                container.innerHTML = '<div class="empty-state"><div class="icon"><i class="fas fa-inbox"></i></div><p>还没有任何 API Key</p><button class="btn btn-primary btn-lg" onclick="openCreateModal()"><i class="fas fa-plus"></i> 生成第一个 Key</button></div>';
                 return;
             }
             if (keys.length === 0) {
@@ -1172,11 +1395,29 @@
                     `<span class="dist-badge">${escapeHtml(name)}: <b>${formatNumber(count)}</b></span>`
                 ).join('');
 
+                const missingCount = Object.values(key.missingAccountUuids || {}).reduce((sum, items) => sum + items.length, 0);
+                const routingBadges = key.bound
+                    ? (key.providerBindings || []).map((binding, index) => {
+                        const scope = binding.accountMode === 'all' ? '全部账号' : `${binding.accountUuids.length} 个账号`;
+                        return `<span class="routing-badge">${index + 1}. ${escapeHtml(binding.provider)} · ${scope}</span>`;
+                    }).join('')
+                    : '<span class="routing-badge warning">未绑定</span>';
+                const routingWarning = missingCount > 0
+                    ? `<span class="routing-badge warning">${missingCount} 个 UUID 已失效</span>`
+                    : '';
+                const providerWarning = (key.invalidProviders || []).length > 0
+                    ? `<span class="routing-badge warning">${key.invalidProviders.length} 个 Provider 已失效</span>`
+                    : '';
+                const modelFallbackHint = key.bound
+                    ? '<span class="routing-badge">模型映射可进入目标 Provider</span>'
+                    : '';
+
                 return `<div class="key-card ${key.enabled ? '' : 'disabled'}">
                     <div class="key-info">
                         <div class="key-name">${escapeHtml(key.name)} <button class="btn-copy" style="margin-left: 4px; padding: 2px 6px;" onclick="openEditName('${key.id}', '${escapeHtml(key.name).replace(/'/g, "\\'")}')" title="修改名称"><i class="fas fa-edit"></i></button></div>
                         <div class="key-id">${key.maskedKey} <button class="btn-copy" onclick="copyToClipboard('${key.id}')" title="复制完整 Key"><i class="fas fa-copy"></i></button></div>
                         ${providerBadges ? `<div class="key-dist-mini">${providerBadges}</div>` : ''}
+                        <div class="routing-summary">${routingBadges}${routingWarning}${providerWarning}${modelFallbackHint}</div>
                     </div>
                     <div class="key-stats">
 
@@ -1214,6 +1455,7 @@
                         <button class="btn btn-secondary btn-sm" onclick="resetUsage('${key.id}')" title="重置今日用量"><i class="fas fa-redo"></i> <span class="btn-text">重置</span></button>
                         <button class="btn btn-secondary btn-sm" onclick="resetTokenStats('${key.id}')" title="重置 Token 统计"><i class="fas fa-eraser"></i> <span class="btn-text">Token</span></button>
                         <button class="btn btn-secondary btn-sm" onclick="openEditLimit('${key.id}', ${key.dailyLimit})" title="修改限额"><i class="fas fa-sliders-h"></i> <span class="btn-text">限额</span></button>
+                        <button class="btn btn-secondary btn-sm" onclick="openRouting('${key.id}')" title="Provider 与账号绑定"><i class="fas fa-route"></i> <span class="btn-text">路由</span></button>
                         <button class="btn btn-secondary btn-sm" onclick="toggleKey('${key.id}')" title="${key.enabled ? '禁用' : '启用'}">${key.enabled ? '<i class="fas fa-toggle-on"></i>' : '<i class="fas fa-toggle-off"></i>'} <span class="btn-text">${key.enabled ? '禁用' : '启用'}</span></button>
                         <button class="btn btn-danger btn-sm" onclick="deleteKey('${key.id}')" title="删除"><i class="fas fa-trash"></i> <span class="btn-text">删除</span></button>
                     </div>
@@ -1224,7 +1466,17 @@
         async function createKey() {
             const name = document.getElementById('keyName').value;
             const dailyLimit = parseInt(document.getElementById('keyLimit').value) || systemConfig.defaultDailyLimit;
-            const result = await apiRequest(`${API_BASE}/keys`, { method: 'POST', body: JSON.stringify({ name, dailyLimit }) });
+            let providerBindings;
+            try {
+                providerBindings = collectProviderBindings('create');
+            } catch (error) {
+                showToast(error.message, 'error');
+                return;
+            }
+            const result = await apiRequest(`${API_BASE}/keys`, {
+                method: 'POST',
+                body: JSON.stringify({ name, dailyLimit, providerBindings })
+            });
             if (result && result.success) {
                 currentNewKey = result.data.id;
                 document.getElementById('newKeyDisplay').textContent = currentNewKey;
@@ -1233,6 +1485,7 @@
                 loadData();
                 document.getElementById('keyName').value = '';
                 document.getElementById('keyLimit').value = '';
+                createBindings = [];
             } else {
                 showToast(result?.error?.message || '创建失败', 'error');
             }
@@ -1323,6 +1576,41 @@
             else { showToast(result?.error?.message || '操作失败', 'error'); }
         }
 
+        function openRouting(keyId) {
+            const key = allKeys.find(item => item.id === keyId);
+            if (!key) return;
+            document.getElementById('routingKeyId').value = keyId;
+            editBindings = (key.providerBindings || []).map(binding => ({
+                provider: binding.provider,
+                accountMode: binding.accountMode,
+                accountUuids: [...(binding.accountUuids || [])]
+            }));
+            renderProviderBindings('edit');
+            openModal('routingModal');
+        }
+
+        async function updateRouting() {
+            const keyId = document.getElementById('routingKeyId').value;
+            let providerBindings;
+            try {
+                providerBindings = collectProviderBindings('edit');
+            } catch (error) {
+                showToast(error.message, 'error');
+                return;
+            }
+            const result = await apiRequest(`${API_BASE}/keys/${encodeURIComponent(keyId)}/routing`, {
+                method: 'PUT',
+                body: JSON.stringify({ providerBindings })
+            });
+            if (result && result.success) {
+                showToast('路由绑定已更新', 'success');
+                closeModal('routingModal');
+                loadData();
+            } else {
+                showToast(result?.error?.message || '路由绑定更新失败', 'error');
+            }
+        }
+
         async function toggleKey(keyId) {
             const result = await apiRequest(`${API_BASE}/keys/${encodeURIComponent(keyId)}/toggle`, { method: 'POST' });
             if (result && result.success) { showToast(result.message, 'success'); loadData(); }
@@ -1375,7 +1663,7 @@
         }
         
         // 事件绑定
-        document.getElementById('createKeyBtn').addEventListener('click', () => openModal('createModal'));
+        document.getElementById('createKeyBtn').addEventListener('click', openCreateModal);
         document.getElementById('searchBox').addEventListener('input', applyFilterAndSort);
         document.getElementById('sortSelect').addEventListener('change', applyFilterAndSort);
         document.getElementById('themeToggle')?.addEventListener('click', () => {
@@ -1391,7 +1679,11 @@
 
         // 初始化
         setupTheme();
-        if (!getToken()) { window.location.href = '/login.html'; } else { loadData(); }
+        if (!getToken()) {
+            window.location.href = '/login.html';
+        } else {
+            loadProviderCatalog().then(loadData).catch(() => showToast('Provider 列表加载失败', 'error'));
+        }
     </script>
 </body>
 </html>

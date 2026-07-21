@@ -11,6 +11,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { RateManager } from '../../utils/rate-tracker.js';
 import { getBeijingDateString } from '../../utils/common.js';
+import { normalizeProviderBindings } from './routing-policy.js';
 
 // 配置文件路径
 const KEYS_STORE_FILE = path.join(process.cwd(), 'configs', 'api-potluck-keys.json');
@@ -130,6 +131,10 @@ function normalizeKeyData(keyData = {}) {
         totalCachedTokens: toNumber(keyData.totalCachedTokens),
         usageHistory: {}
     };
+
+    if (Array.isArray(keyData.providerBindings)) {
+        normalized.providerBindings = normalizeProviderBindings(keyData.providerBindings);
+    }
 
     for (const [date, day] of Object.entries(keyData.usageHistory || {})) {
         normalized.usageHistory[date] = normalizeUsageHistoryDay(day);
@@ -308,11 +313,16 @@ function checkAndResetDailyCount(keyData) {
  * 创建新的 API Key
  * @param {string} name - Key 名称
  * @param {number} [dailyLimit] - 每日限额，不传则使用配置的默认值
+ * @param {Array<Object>} providerBindings - 有序 Provider 与账号子池绑定
  */
-export async function createKey(name = '', dailyLimit = null) {
+export async function createKey(name = '', dailyLimit = null, providerBindings = []) {
     ensureLoaded();
     const config = getConfig();
     const actualDailyLimit = dailyLimit ?? config.defaultDailyLimit ?? DEFAULT_CONFIG.defaultDailyLimit;
+    const normalizedBindings = normalizeProviderBindings(providerBindings);
+    if (normalizedBindings.length === 0) {
+        throw new Error('At least one provider binding is required.');
+    }
     
     const apiKey = generateApiKey();
     const now = new Date().toISOString();
@@ -336,6 +346,7 @@ export async function createKey(name = '', dailyLimit = null) {
         lastResetDate: today,
         lastUsedAt: null,
         enabled: true,
+        providerBindings: normalizedBindings,
         usageHistory: {}
     };
 
@@ -516,6 +527,15 @@ export async function updateKeyName(keyId, newName) {
     if (!keyStore.keys[keyId]) return null;
     keyStore.keys[keyId].name = newName;
     markDirty();
+    return keyStore.keys[keyId];
+}
+
+export async function updateKeyRouting(keyId, providerBindings) {
+    ensureLoaded();
+    if (!keyStore.keys[keyId]) return null;
+    keyStore.keys[keyId].providerBindings = normalizeProviderBindings(providerBindings);
+    markDirty();
+    await persistIfDirty();
     return keyStore.keys[keyId];
 }
 

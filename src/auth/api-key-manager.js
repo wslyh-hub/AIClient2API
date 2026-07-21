@@ -44,19 +44,12 @@ export function extractPresentedApiKey(req, requestUrl) {
         null;
 }
 
-export function buildLegacyAccessPolicy(config, validators = {}) {
+export function buildLegacyAccessPolicy(config) {
     if (!config?.REQUIRED_API_KEY) return null;
-    const binding = config.REQUIRED_API_KEY_BINDING;
-    const provider = binding?.provider;
-    const accountUuid = binding?.accountUuid || null;
-    if (!provider || provider === 'auto' || !validators.isProviderValid?.(provider)) return null;
-    if (accountUuid && !validators.accountBelongsToProvider?.(provider, accountUuid)) return null;
     return {
         keyId: 'legacy',
-        provider,
-        accountUuid,
-        strictProvider: true,
-        strictAccount: Boolean(accountUuid),
+        system: true,
+        unrestricted: true,
         legacy: true
     };
 }

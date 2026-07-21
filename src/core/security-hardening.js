@@ -94,8 +94,15 @@ function getNearestExistingPath(targetPath) {
     return current;
 }
 
-function resolvePhysicalParent(targetPath) {
+function resolvePhysicalTargetOrParent(targetPath) {
     const resolvedTarget = path.resolve(normalizeFsPath(targetPath));
+    if (origExistsSync(resolvedTarget)) {
+        try {
+            return origRealpathSync(resolvedTarget);
+        } catch {
+            return resolvedTarget;
+        }
+    }
     const parentPath = path.dirname(resolvedTarget);
     const existingParent = getNearestExistingPath(parentPath);
     try {
@@ -113,12 +120,12 @@ function isSensitiveReadPath(targetPath) {
 // Helper to verify if path is allowed (configs/, logs/ or plugin's own folder)
 function isPathAllowed(targetPath, stack) {
     const resolvedTarget = path.resolve(normalizeFsPath(targetPath));
-    const physicalParent = resolvePhysicalParent(resolvedTarget);
+    const physicalTargetOrParent = resolvePhysicalTargetOrParent(resolvedTarget);
     
     // 1. Allow the global configs directory
     const configsDir = path.resolve(process.cwd(), 'configs');
     const physicalConfigsDir = origExistsSync(configsDir) ? origRealpathSync(configsDir) : configsDir;
-    if (isInsidePath(configsDir, resolvedTarget) && isInsidePath(physicalConfigsDir, physicalParent)) {
+    if (isInsidePath(configsDir, resolvedTarget) && isInsidePath(physicalConfigsDir, physicalTargetOrParent)) {
         return true;
     }
 
@@ -126,7 +133,7 @@ function isPathAllowed(targetPath, stack) {
     // logger in the host process, and log rotation performs fs.statSync/writeStream.
     const logsDir = path.resolve(process.cwd(), 'logs');
     const physicalLogsDir = origExistsSync(logsDir) ? origRealpathSync(logsDir) : logsDir;
-    if (isInsidePath(logsDir, resolvedTarget) && isInsidePath(physicalLogsDir, physicalParent)) {
+    if (isInsidePath(logsDir, resolvedTarget) && isInsidePath(physicalLogsDir, physicalTargetOrParent)) {
         return true;
     }
     
@@ -134,7 +141,7 @@ function isPathAllowed(targetPath, stack) {
     const pluginContext = getPluginContext(stack);
     if (pluginContext) {
         const physicalPluginDir = origExistsSync(pluginContext.baseDir) ? origRealpathSync(pluginContext.baseDir) : pluginContext.baseDir;
-        if (isInsidePath(pluginContext.baseDir, resolvedTarget) && isInsidePath(physicalPluginDir, physicalParent)) {
+        if (isInsidePath(pluginContext.baseDir, resolvedTarget) && isInsidePath(physicalPluginDir, physicalTargetOrParent)) {
             return true;
         }
     }

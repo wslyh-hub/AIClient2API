@@ -25,29 +25,18 @@ function timingSafeStringEqual(left, right) {
     return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
 }
 
-function defaultAccountBelongsToProvider(config, provider, uuid) {
-    const pool = config?._providerPoolManager?.providerStatus?.[provider];
-    return Array.isArray(pool) && pool.some(item => item.uuid === uuid);
-}
-
 export async function authenticateClientKey(req, requestUrl, config, dependencies = {}) {
     const presentedKey = extractPresentedApiKey(req, requestUrl);
     if (!presentedKey) return null;
 
+    if (config?.REQUIRED_API_KEY && timingSafeStringEqual(presentedKey, config.REQUIRED_API_KEY)) {
+        return Object.freeze({ ...buildLegacyAccessPolicy(config) });
+    }
+
     const manager = dependencies.manager || await getApiKeyManager(config);
     const managedPolicy = await manager.authenticate(presentedKey);
     if (managedPolicy) return Object.freeze({ ...managedPolicy });
-
-    if (!config?.REQUIRED_API_KEY || !config?.REQUIRED_API_KEY_BINDING?.provider) return null;
-    const isProviderValid = dependencies.isProviderValid ||
-        (await import('../../providers/adapter.js')).isRegisteredProvider;
-    const legacyPolicy = buildLegacyAccessPolicy(config, {
-        isProviderValid,
-        accountBelongsToProvider: dependencies.accountBelongsToProvider ||
-            ((provider, uuid) => defaultAccountBelongsToProvider(config, provider, uuid))
-    });
-    if (!legacyPolicy || !timingSafeStringEqual(presentedKey, config.REQUIRED_API_KEY)) return null;
-    return Object.freeze({ ...legacyPolicy });
+    return null;
 }
 
 /**

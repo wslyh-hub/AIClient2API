@@ -2,6 +2,7 @@ import { Readable } from 'stream';
 import {
     buildApiKeyOptions,
     handleCreateApiKey,
+    handleGetApiKeys,
     validateApiKeyInput
 } from '../src/ui-modules/api-keys-api.js';
 
@@ -35,6 +36,30 @@ const providerPoolManager = {
 };
 
 describe('API key management API', () => {
+    test('reports REQUIRED_API_KEY as an unrestricted system key', async () => {
+        const res = createResponse();
+        await handleGetApiKeys(
+            {},
+            res,
+            { REQUIRED_API_KEY: 'system-secret' },
+            providerPoolManager,
+            {
+                manager: { listKeys: () => [] },
+                registeredProviders: ['gemini-cli-oauth']
+            }
+        );
+
+        expect(res.statusCode).toBe(200);
+        expect(JSON.parse(res.body).legacy).toEqual({
+            configured: true,
+            bindingValid: true,
+            system: true,
+            unrestricted: true,
+            provider: null,
+            accountUuid: null
+        });
+    });
+
     test('validates concrete providers and account ownership', () => {
         expect(validateApiKeyInput({ name: '', provider: 'gemini-cli-oauth' }, providerPoolManager, ['gemini-cli-oauth']))
             .toMatchObject({ code: 'INVALID_KEY_NAME' });

@@ -3,14 +3,16 @@ FROM golang:1.22-alpine AS sidecar-builder
 
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
+ARG GOPROXY=https://goproxy.cn,direct
 ENV HTTP_PROXY=$HTTP_PROXY
 ENV HTTPS_PROXY=$HTTPS_PROXY
+ENV GOPROXY=$GOPROXY
 
 RUN apk add --no-cache git
 
 WORKDIR /build
 COPY tls-sidecar/go.mod tls-sidecar/go.sum* ./
-RUN go mod download || true
+RUN go mod download
 
 COPY tls-sidecar/ ./
 RUN go mod tidy && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o tls-sidecar .

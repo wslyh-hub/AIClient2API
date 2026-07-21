@@ -13,6 +13,7 @@ import {
     resetKeyTokenStats,
     toggleKey,
     updateKeyName,
+    updateKeyRouting,
     regenerateKey,
     getStats,
     validateKey,
@@ -23,6 +24,11 @@ import {
 } from './key-manager.js';
 import { getRequestBody } from '../../utils/common.js';
 import logger from '../../utils/logger.js';
+import {
+    getProviderPools,
+    getRoutingStatus,
+    validateProviderBindings
+} from './routing-policy.js';
 
 /**
  * 发送 JSON 响应
@@ -84,7 +90,7 @@ async function checkAdminAuth(req) {
  * @param {http.ServerResponse} res - HTTP 响应对象
  * @returns {Promise<boolean>} - 是否处理了请求
  */
-export async function handlePotluckApiRoutes(method, path, req, res) {
+export async function handlePotluckApiRoutes(method, path, req, res, config = {}) {
     // 只处理 /api/potluck 开头的请求
     if (!path.startsWith('/api/potluck')) {
         return false;
@@ -125,9 +131,13 @@ export async function handlePotluckApiRoutes(method, path, req, res) {
         if (method === 'GET' && path === '/api/potluck/keys') {
             const keys = await listKeys();
             const stats = await getStats();
+            const providerPools = getProviderPools(config);
             sendJson(res, 200, { 
                 success: true, 
-                data: { keys, stats } 
+                data: {
+                    keys: keys.map(key => ({ ...key, ...getRoutingStatus(key, providerPools) })),
+                    stats
+                }
             });
             return true;
         }
@@ -154,8 +164,9 @@ export async function handlePotluckApiRoutes(method, path, req, res) {
         // POST /api/potluck/keys - 创建新 Key
         if (method === 'POST' && path === '/api/potluck/keys') {
             const body = await getRequestBody(req, { maxBytes: 1024 * 1024 });
-            const { name, dailyLimit } = body;
-            const keyData = await createKey(name, dailyLimit);
+            const { name, dailyLimit, providerBindings } = body;
+            const validatedBindings = validateProviderBindings(providerBindings, getProviderPools(config));
+            const keyData = await createKey(name, dailyLimit, validatedBindings);
             sendJson(res, 201, {
                 success: true,
                 message: 'API Key 创建成功',
@@ -177,7 +188,27 @@ export async function handlePotluckApiRoutes(method, path, req, res) {
                     sendJson(res, 404, { success: false, error: { message: '未找到 Key' } });
                     return true;
                 }
-                sendJson(res, 200, { success: true, data: keyData });
+                sendJson(res, 200, {
+                    success: true,
+                    data: { ...keyData, ...getRoutingStatus(keyData, getProviderPools(config)) }
+                });
+                return true;
+            }
+
+            // PUT /api/potluck/keys/:keyId/routing - 更新 Provider 与账号子池
+            if (method === 'PUT' && subPath === '/routing') {
+                const body = await getRequestBody(req, { maxBytes: 1024 * 1024 });
+                const providerBindings = validateProviderBindings(body.providerBindings, getProviderPools(config));
+                const keyData = await updateKeyRouting(keyId, providerBindings);
+                if (!keyData) {
+                    sendJson(res, 404, { success: false, error: { message: '未找到 Key' } });
+                    return true;
+                }
+                sendJson(res, 200, {
+                    success: true,
+                    message: '路由绑定更新成功',
+                    data: { ...keyData, ...getRoutingStatus(keyData, getProviderPools(config)) }
+                });
                 return true;
             }
 
@@ -315,9 +346,9 @@ export async function handlePotluckApiRoutes(method, path, req, res) {
 
     } catch (error) {
         logger.error('[API Potluck] API error:', error);
-        sendJson(res, 500, {
+        sendJson(res, error.statusCode || error.status || 500, {
             success: false,
-            error: { message: error.message || '内部服务器错误' }
+            error: { message: error.message || '内部服务器错误', code: error.code }
         });
         return true;
     }

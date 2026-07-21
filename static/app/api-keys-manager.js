@@ -38,7 +38,9 @@ function renderLegacyStatus(legacy) {
     node.hidden = !legacy?.configured;
     if (!legacy?.configured) return;
     node.className = `api-key-legacy ${legacy.bindingValid ? 'valid' : 'invalid'}`;
-    node.textContent = legacy.bindingValid
+    node.textContent = legacy.unrestricted
+        ? t('access.keys.systemUnrestricted')
+        : legacy.bindingValid
         ? t('access.keys.legacyValid', { provider: legacy.provider, account: legacy.accountUuid ? ` / ${legacy.accountUuid}` : '' })
         : t('access.keys.legacyInvalid');
 }

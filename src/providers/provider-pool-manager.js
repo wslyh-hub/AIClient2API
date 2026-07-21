@@ -1058,6 +1058,12 @@ export class ProviderPoolManager {
             availableAndHealthyProviders = availableProviders.filter(p =>
                 p.config.isHealthy && !p.config.isDisabled && !p.config.needsRefresh
             );
+            if (Array.isArray(options.allowedUuids)) {
+                const allowedUuids = new Set(options.allowedUuids);
+                availableAndHealthyProviders = availableAndHealthyProviders.filter(provider =>
+                    allowedUuids.has(provider.uuid)
+                );
+            }
         }
 
         // 如果指定了模型，则排除不支持该模型的提供商
@@ -1131,12 +1137,10 @@ export class ProviderPoolManager {
         }
 
         const triedTypes = new Set();
-        const typesToTry = [providerType];
-        
         const fallbackTypes = this.fallbackChain[providerType] || [];
-        if (!options.strictProvider && Array.isArray(fallbackTypes)) {
-            typesToTry.push(...fallbackTypes);
-        }
+        const typesToTry = Array.isArray(options.providerOrder) && options.providerOrder.length > 0
+            ? [...options.providerOrder]
+            : [providerType, ...(!options.strictProvider && Array.isArray(fallbackTypes) ? fallbackTypes : [])];
 
         for (const currentType of typesToTry) {
             if (triedTypes.has(currentType)) continue;
@@ -1146,7 +1150,7 @@ export class ProviderPoolManager {
                 continue;
             }
 
-            if (currentType !== providerType && requestedModel) {
+            if (currentType !== providerType && requestedModel && !Array.isArray(options.providerOrder)) {
                 const primaryProtocol = getProtocolPrefix(providerType);
                 const fallbackProtocol = getProtocolPrefix(currentType);
                 if (primaryProtocol !== fallbackProtocol) continue;
@@ -1157,7 +1161,8 @@ export class ProviderPoolManager {
 
             // 尝试获取插槽
             try {
-                const selectedConfig = await this.acquireSlot(currentType, requestedModel, options);
+                const providerOptions = this._getBindingSelectionOptions(options, currentType);
+                const selectedConfig = await this.acquireSlot(currentType, requestedModel, providerOptions);
                 if (selectedConfig) {
                     if (currentType !== providerType) {
                         this._log('info', `Fallback Slot activated (Chain): ${providerType} -> ${currentType} (node: ${this._getDisplayName(selectedConfig)})`);
@@ -1184,10 +1189,16 @@ export class ProviderPoolManager {
             const targetProviderType = mapping.targetProviderType;
             const targetModel = mapping.targetModel;
 
-            if (targetProviderType && targetModel && (!options.strictProvider || targetProviderType === providerType)) {
+            const targetAllowed = targetProviderType && targetModel && (
+                Array.isArray(options.providerOrder)
+                    ? options.providerOrder.includes(targetProviderType) || options.allowModelFallbackOutsideBindings
+                    : (!options.strictProvider || targetProviderType === providerType)
+            );
+            if (targetAllowed) {
                 if (this.providerStatus[targetProviderType] && this.providerStatus[targetProviderType].length > 0) {
                     try {
-                        const selectedConfig = await this.acquireSlot(targetProviderType, targetModel, options);
+                        const targetOptions = this._getBindingSelectionOptions(options, targetProviderType);
+                        const selectedConfig = await this.acquireSlot(targetProviderType, targetModel, targetOptions);
                         if (selectedConfig) {
                             return {
                                 config: selectedConfig,
@@ -1197,7 +1208,7 @@ export class ProviderPoolManager {
                             };
                         }
                     } catch (err) {
-                        if (options.strictProvider || options.requiredUuid) throw err;
+                        if (Array.isArray(options.providerOrder) || options.strictProvider || options.requiredUuid) throw err;
                         // 如果目标类型繁忙，尝试它的 fallback chain
                         const targetFallbackTypes = options.strictProvider ? [] : (this.fallbackChain[targetProviderType] || []);
                         for (const fallbackType of targetFallbackTypes) {
@@ -1264,12 +1275,10 @@ export class ProviderPoolManager {
         
         // 记录尝试过的类型，避免循环
         const triedTypes = new Set();
-        const typesToTry = [providerType];
-        
         const fallbackTypes = this.fallbackChain[providerType] || [];
-        if (!options.strictProvider && Array.isArray(fallbackTypes)) {
-            typesToTry.push(...fallbackTypes);
-        }
+        const typesToTry = Array.isArray(options.providerOrder) && options.providerOrder.length > 0
+            ? [...options.providerOrder]
+            : [providerType, ...(!options.strictProvider && Array.isArray(fallbackTypes) ? fallbackTypes : [])];
 
         for (const currentType of typesToTry) {
             // 避免重复尝试
@@ -1285,7 +1294,7 @@ export class ProviderPoolManager {
             }
 
             // 如果是 fallback 类型，需要检查模型兼容性
-            if (currentType !== providerType && requestedModel) {
+            if (currentType !== providerType && requestedModel && !Array.isArray(options.providerOrder)) {
                 // 检查协议前缀是否兼容
                 const primaryProtocol = getProtocolPrefix(providerType);
                 const fallbackProtocol = getProtocolPrefix(currentType);
@@ -1304,7 +1313,8 @@ export class ProviderPoolManager {
             }
 
             // 尝试从当前类型选择提供商（现在是异步的）
-            const selectedConfig = await this.selectProvider(currentType, requestedModel, options);
+            const providerOptions = this._getBindingSelectionOptions(options, currentType);
+            const selectedConfig = await this.selectProvider(currentType, requestedModel, providerOptions);
             
             if (selectedConfig) {
                 if (currentType !== providerType) {
@@ -1327,7 +1337,12 @@ export class ProviderPoolManager {
             const targetProviderType = mapping.targetProviderType;
             const targetModel = mapping.targetModel;
 
-            if (targetProviderType && targetModel && (!options.strictProvider || targetProviderType === providerType)) {
+            const targetAllowed = targetProviderType && targetModel && (
+                Array.isArray(options.providerOrder)
+                    ? options.providerOrder.includes(targetProviderType) || options.allowModelFallbackOutsideBindings
+                    : (!options.strictProvider || targetProviderType === providerType)
+            );
+            if (targetAllowed) {
                 this._log('info', `Trying Model Fallback Mapping for ${requestedModel}: -> ${targetProviderType} (${targetModel})`);
                 
                 // 递归调用 selectProviderWithFallback，但这次针对目标提供商类型
@@ -1337,7 +1352,8 @@ export class ProviderPoolManager {
                 // 检查目标类型是否有配置的池
                 if (this.providerStatus[targetProviderType] && this.providerStatus[targetProviderType].length > 0) {
                     // 尝试从目标类型选择提供商（使用转换后的模型名，现在是异步的）
-                    const selectedConfig = await this.selectProvider(targetProviderType, targetModel, options);
+                    const targetOptions = this._getBindingSelectionOptions(options, targetProviderType);
+                    const selectedConfig = await this.selectProvider(targetProviderType, targetModel, targetOptions);
                     
                     if (selectedConfig) {
                         this._log('info', `Fallback activated (Model Mapping): ${providerType} (${requestedModel}) -> ${targetProviderType} (${targetModel}) (node: ${this._getDisplayName(selectedConfig)})`);
@@ -1353,7 +1369,9 @@ export class ProviderPoolManager {
                         // 这需要我们小心处理，避免无限递归。
                         // 我们可以手动检查目标类型的 fallback chain
                         
-                        const targetFallbackTypes = this.fallbackChain[targetProviderType] || [];
+                        const targetFallbackTypes = Array.isArray(options.providerOrder)
+                            ? []
+                            : (this.fallbackChain[targetProviderType] || []);
                         for (const fallbackType of targetFallbackTypes) {
                              // 检查协议兼容性 (目标类型 vs 它的 fallback)
                              const targetProtocol = getProtocolPrefix(targetProviderType);
@@ -1385,6 +1403,16 @@ export class ProviderPoolManager {
 
         this._log('warn', `None available provider found for ${providerType} (Model: ${requestedModel}) after checking fallback chain and model mapping.`);
         return null;
+    }
+
+    _getBindingSelectionOptions(options, providerType) {
+        if (!options || !options.accountUuidsByProvider) return options;
+        const hasBinding = Object.prototype.hasOwnProperty.call(options.accountUuidsByProvider, providerType);
+        return {
+            ...options,
+            requiredUuid: null,
+            allowedUuids: hasBinding ? options.accountUuidsByProvider[providerType] : null
+        };
     }
 
     /**

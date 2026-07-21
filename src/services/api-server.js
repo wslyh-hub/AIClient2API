@@ -9,8 +9,6 @@ import { createRequestHandler } from '../handlers/request-handler.js';
 import { discoverPlugins, getPluginManager } from '../core/plugin-manager.js';
 import { getTLSSidecar } from '../utils/tls-sidecar.js';
 import { HEALTH_CHECK } from '../utils/constants.js';
-import { buildLegacyAccessPolicy } from '../auth/api-key-manager.js';
-import { isRegisteredProvider } from '../providers/adapter.js';
 
 /**
  * @license
@@ -298,17 +296,7 @@ async function startServer() {
     // Initialize API services
     const services = await initApiService(CONFIG, true);
     if (CONFIG.REQUIRED_API_KEY) {
-        const poolManager = getProviderPoolManager();
-        const legacyPolicy = buildLegacyAccessPolicy(CONFIG, {
-            isProviderValid: isRegisteredProvider,
-            accountBelongsToProvider: (provider, uuid) =>
-                Boolean(poolManager?.providerStatus?.[provider]?.some(item => item.uuid === uuid))
-        });
-        if (!legacyPolicy) {
-            logger.warn('[Auth] Legacy REQUIRED_API_KEY is disabled because REQUIRED_API_KEY_BINDING is missing or invalid.');
-        } else {
-            logger.warn(`[Auth] Legacy plaintext REQUIRED_API_KEY remains enabled for '${legacyPolicy.provider}'. Migrate it to a managed API key.`);
-        }
+        logger.warn('[Auth] Plaintext REQUIRED_API_KEY is enabled as an unrestricted system key for all providers and healthy accounts.');
     }
     
     // Initialize UI management features

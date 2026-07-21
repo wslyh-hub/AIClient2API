@@ -41,7 +41,12 @@ export function createRequestHandler(config, providerPoolManager) {
                 // Deep copy the config for each request to allow dynamic modification
                 const currentConfig = deepmerge({}, config);
                 currentConfig._monitorRequestId = requestId;
-                currentConfig._providerPoolManager = providerPoolManager;
+                Object.defineProperty(currentConfig, '_providerPoolManager', {
+                    value: providerPoolManager,
+                    enumerable: false,
+                    writable: false,
+                    configurable: false
+                });
                 
                 // 计算当前请求的基础 URL
                 const protocol = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
@@ -220,7 +225,11 @@ export function createRequestHandler(config, providerPoolManager) {
                             for (const requestedProvider of explicitlyRequestedProviders) {
                                 enforceRequestedProvider(accessPolicy, requestedProvider);
                             }
-                            currentConfig.MODEL_PROVIDER = enforceRequestedProvider(accessPolicy, null);
+                            const requestedProvider = explicitlyRequestedProviders.at(-1) || null;
+                            const enforcedProvider = enforceRequestedProvider(accessPolicy, requestedProvider);
+                            if (enforcedProvider || accessPolicy.unrestricted !== true) {
+                                currentConfig.MODEL_PROVIDER = enforcedProvider;
+                            }
                             Object.defineProperty(currentConfig, 'ACCESS_POLICY', {
                                 value: accessPolicy,
                                 enumerable: false,

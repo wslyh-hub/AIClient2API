@@ -76,6 +76,13 @@ function getErrorStatusCode(error) {
     return error?.response?.status || error?.status || error?.statusCode || error?.code || null;
 }
 
+export function isNonRetryableClientError(error) {
+    const status = Number(getErrorStatusCode(error));
+    if (!Number.isInteger(status) || status < 400 || status >= 500) return false;
+    if (error?.shouldSwitchCredential === true) return false;
+    return ![401, 403, 408, 429].includes(status);
+}
+
 function getHttpStatusLabel(status) {
     switch (status) {
         case 400: return 'Bad Request';
@@ -1179,6 +1186,7 @@ export async function handleStreamRequest(res, service, model, requestBody, from
         const skipErrorCount = error.skipErrorCount === true;
         // 检查是否应该切换凭证（用于 429/5xx/402/403 等情况）
         const shouldSwitchCredential = error.shouldSwitchCredential === true;
+        const nonRetryableClientError = isNonRetryableClientError(error);
         
         // 检查凭证是否已在底层被标记为不健康（避免重复标记）
         let credentialMarkedUnhealthy = error.credentialMarkedUnhealthy === true;
@@ -1194,9 +1202,9 @@ export async function handleStreamRequest(res, service, model, requestBody, from
         
         // 如果底层未标记，且不跳过错误计数，则在此处标记
         if (!credentialMarkedUnhealthy && !skipErrorCount && providerPoolManager && pooluuid) {
-            // 400 报错码通常是请求参数问题，不记录为提供商错误
-            if (error.response?.status === 400) {
-                logger.info(`[Provider Pool] Skipping unhealthy marking for ${toProvider} (${pooluuid}) due to status 400 (client error)`);
+            // 普通客户端错误通常是请求参数或资源问题，不记录为提供商错误
+            if (nonRetryableClientError) {
+                logger.info(`[Provider Pool] Skipping unhealthy marking for ${toProvider} (${pooluuid}) due to status ${status} (client error)`);
             } else {
                 logger.info(`[Provider Pool] Marking ${toProvider} as unhealthy due to stream error (status: ${status || 'unknown'})`);
                 // 如果是号池模式，并且请求处理失败，则标记当前使用的提供者为不健康
@@ -1208,13 +1216,13 @@ export async function handleStreamRequest(res, service, model, requestBody, from
         }
         
         // 如果需要切换凭证（无论是否标记不健康），都设置标记以触发重试
-        if (shouldSwitchCredential && !credentialMarkedUnhealthy) {
+        if (shouldSwitchCredential && !credentialMarkedUnhealthy && !nonRetryableClientError) {
             credentialMarkedUnhealthy = true; // 触发下面的重试逻辑
         }
         
         // 凭证已被标记为不健康后，尝试切换到新凭证重试
         // 不再依赖状态码判断，只要凭证被标记不健康且可以重试，就尝试切换
-        if (credentialMarkedUnhealthy && currentRetry < maxRetries && providerPoolManager && CONFIG) {
+        if (!nonRetryableClientError && credentialMarkedUnhealthy && currentRetry < maxRetries && providerPoolManager && CONFIG) {
             // 增加10秒内的随机等待时间，避免所有请求同时切换凭证
             const randomDelay = Math.floor(Math.random() * 10000); // 0-10000毫秒
             logger.info(`[Stream Retry] Credential marked unhealthy. Waiting ${randomDelay}ms before retry ${currentRetry + 1}/${maxRetries} with different credential...`);
@@ -1438,6 +1446,7 @@ export async function handleUnaryRequest(res, service, model, requestBody, fromP
         const skipErrorCount = error.skipErrorCount === true;
         // 检查是否应该切换凭证（用于 429/5xx/402/403 等情况）
         const shouldSwitchCredential = error.shouldSwitchCredential === true;
+        const nonRetryableClientError = isNonRetryableClientError(error);
         
         // 检查凭证是否已在底层被标记为不健康（避免重复标记）
         let credentialMarkedUnhealthy = error.credentialMarkedUnhealthy === true;
@@ -1453,9 +1462,9 @@ export async function handleUnaryRequest(res, service, model, requestBody, fromP
         
         // 如果底层未标记，且不跳过错误计数，则在此处标记
         if (!credentialMarkedUnhealthy && !skipErrorCount && providerPoolManager && pooluuid) {
-            // 400 报错码通常是请求参数问题，不记录为提供商错误
-            if (error.response?.status === 400) {
-                logger.info(`[Provider Pool] Skipping unhealthy marking for ${toProvider} (${pooluuid}) due to status 400 (client error)`);
+            // 普通客户端错误通常是请求参数或资源问题，不记录为提供商错误
+            if (nonRetryableClientError) {
+                logger.info(`[Provider Pool] Skipping unhealthy marking for ${toProvider} (${pooluuid}) due to status ${status} (client error)`);
             } else {
                 logger.info(`[Provider Pool] Marking ${toProvider} as unhealthy due to unary error (status: ${status || 'unknown'})`);
                 // 如果是号池模式，并且请求处理失败，则标记当前使用的提供者为不健康
@@ -1467,13 +1476,13 @@ export async function handleUnaryRequest(res, service, model, requestBody, fromP
         }
         
         // 如果需要切换凭证（无论是否标记不健康），都设置标记以触发重试
-        if (shouldSwitchCredential && !credentialMarkedUnhealthy) {
+        if (shouldSwitchCredential && !credentialMarkedUnhealthy && !nonRetryableClientError) {
             credentialMarkedUnhealthy = true; // 触发下面的重试逻辑
         }
         
         // 凭证已被标记为不健康后，尝试切换到新凭证重试
         // 不再依赖状态码判断，只要凭证被标记不健康且可以重试，就尝试切换
-        if (credentialMarkedUnhealthy && currentRetry < maxRetries && providerPoolManager && CONFIG) {
+        if (!nonRetryableClientError && credentialMarkedUnhealthy && currentRetry < maxRetries && providerPoolManager && CONFIG) {
             // 增加10秒内的随机等待时间，避免所有请求同时切换凭证
             const randomDelay = Math.floor(Math.random() * 10000); // 0-10000毫秒
             logger.info(`[Unary Retry] Credential marked unhealthy. Waiting ${randomDelay}ms before retry ${currentRetry + 1}/${maxRetries} with different credential...`);

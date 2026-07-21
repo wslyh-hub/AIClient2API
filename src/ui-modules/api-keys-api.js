@@ -51,19 +51,18 @@ async function dependenciesFor(config, dependencies = {}) {
 
 export async function handleGetApiKeys(req, res, config, providerPoolManager, dependencies = {}) {
     try {
-        const { manager, registeredProviders } = await dependenciesFor(config, dependencies);
-        const legacyPolicy = buildLegacyAccessPolicy(config, {
-            isProviderValid: provider => registeredProviders.includes(provider),
-            accountBelongsToProvider: (provider, uuid) => Boolean(getAccount(providerPoolManager, provider, uuid))
-        });
+        const { manager } = await dependenciesFor(config, dependencies);
+        const legacyPolicy = buildLegacyAccessPolicy(config);
         return sendJson(res, 200, {
             success: true,
             keys: manager.listKeys(),
             legacy: {
                 configured: Boolean(config.REQUIRED_API_KEY),
                 bindingValid: Boolean(legacyPolicy),
-                provider: legacyPolicy?.provider || config.REQUIRED_API_KEY_BINDING?.provider || null,
-                accountUuid: legacyPolicy?.accountUuid || config.REQUIRED_API_KEY_BINDING?.accountUuid || null
+                system: legacyPolicy?.system === true,
+                unrestricted: legacyPolicy?.unrestricted === true,
+                provider: config.REQUIRED_API_KEY_BINDING?.provider || null,
+                accountUuid: config.REQUIRED_API_KEY_BINDING?.accountUuid || null
             }
         });
     } catch (error) {

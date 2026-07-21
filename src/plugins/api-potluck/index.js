@@ -35,6 +35,7 @@ import {
 import logger from '../../utils/logger.js';
 
 import { handlePotluckApiRoutes, handlePotluckUserApiRoutes } from './api-routes.js';
+import { buildPotluckAccessPolicy } from './routing-policy.js';
 
 const pendingUsage = new Map();
 
@@ -144,7 +145,7 @@ function getPendingUsageForHookContext(hookContext = {}) {
  */
 const apiPotluckPlugin = {
     name: 'api-potluck',
-    version: '1.0.2',
+    version: '1.1.0',
     description: 'API 大锅饭 - Key 管理和用量统计插件<br>管理端：<a href="potluck.html" target="_blank">potluck.html</a><br>用户端：<a href="potluck-user.html" target="_blank">potluck-user.html</a>',
     
     // 插件类型：认证插件
@@ -237,12 +238,14 @@ const apiPotluckPlugin = {
 
         // 认证成功，返回数据供后续使用
         logger.info(`[API Potluck Plugin] Authorized with key: ${apiKey.substring(0, 12)}...`);
+        const accessPolicy = buildPotluckAccessPolicy(apiKey, validation.keyData);
         return {
             handled: false,
             authorized: true,
             data: {
                 potluckApiKey: apiKey,
-                potluckKeyData: validation.keyData
+                potluckKeyData: validation.keyData,
+                ...(accessPolicy ? { ACCESS_POLICY: accessPolicy } : {})
             }
         };
     },

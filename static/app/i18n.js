@@ -220,6 +220,7 @@ const translations = {
         'access.keys.saved': '我已保存',
         'access.keys.legacyValid': '旧版明文 Key 已绑定到 {provider}{account}，建议迁移为托管 Key。',
         'access.keys.legacyInvalid': '旧版明文 Key 因缺少有效的供应商或账号绑定而被禁用。',
+        'access.keys.systemUnrestricted': '系统密钥已启用，可访问全部供应商与健康账号。请妥善保管。',
         
         // OAuth
         'oauth.modal.title': 'OAuth 授权',
@@ -1454,6 +1455,7 @@ const translations = {
         'access.keys.saved': 'I saved it',
         'access.keys.legacyValid': 'The legacy plaintext key is bound to {provider}{account}. Migrate it to a managed key.',
         'access.keys.legacyInvalid': 'The legacy plaintext key is disabled because it has no valid provider/account binding.',
+        'access.keys.systemUnrestricted': 'The system key is enabled with access to every provider and healthy account. Keep it secure.',
         
         // OAuth
         'oauth.modal.title': 'OAuth Authorization',
